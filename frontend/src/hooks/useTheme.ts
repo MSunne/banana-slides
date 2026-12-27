@@ -2,63 +2,72 @@ import { useState, useEffect, useCallback } from 'react';
 
 export type Theme = 'light' | 'dark' | 'system';
 
-const THEME_KEY = 'banana-slides-theme';
+const THEME_KEY = 'lxx-theme';
 
 function getSystemTheme(): 'light' | 'dark' {
-  if (typeof window !== 'undefined' && window.matchMedia) {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  if (typeof window === 'undefined') return 'light';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function getStoredTheme(): Theme {
+  if (typeof window === 'undefined') return 'light';
+  const stored = localStorage.getItem(THEME_KEY);
+  if (stored === 'light' || stored === 'dark' || stored === 'system') {
+    return stored;
   }
+  // 默认暖象牙纸白亮色模式
   return 'light';
 }
 
-function applyTheme(theme: Theme) {
-  const root = document.documentElement;
-  const effectiveTheme = theme === 'system' ? getSystemTheme() : theme;
-
-  if (effectiveTheme === 'dark') {
-    root.classList.add('dark');
-  } else {
-    root.classList.remove('dark');
-  }
-}
-
 export function useTheme() {
-  const [theme, setThemeState] = useState<Theme>(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem(THEME_KEY) as Theme | null;
-      return stored || 'system';
-    }
-    return 'system';
+  const [theme, setThemeState] = useState<Theme>(getStoredTheme);
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() => {
+    const initial = getStoredTheme();
+    return initial === 'system' ? getSystemTheme() : initial;
   });
 
-  const setTheme = useCallback((newTheme: Theme) => {
-    setThemeState(newTheme);
-    localStorage.setItem(THEME_KEY, newTheme);
-    applyTheme(newTheme);
+  const applyTheme = useCallback((t: Theme) => {
+    const resolved = t === 'system' ? getSystemTheme() : t;
+    setResolvedTheme(resolved);
+    const root = document.documentElement;
+    if (resolved === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
   }, []);
 
-  // Apply theme on mount and when theme changes
+  const setTheme = useCallback(
+    (newTheme: Theme) => {
+      setThemeState(newTheme);
+      localStorage.setItem(THEME_KEY, newTheme);
+      applyTheme(newTheme);
+    },
+    [applyTheme]
+  );
+
+  const toggleTheme = useCallback(() => {
+    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+  }, [resolvedTheme, setTheme]);
+
   useEffect(() => {
     applyTheme(theme);
-  }, [theme]);
+  }, [theme, applyTheme]);
 
-  // Listen for system theme changes
   useEffect(() => {
     if (theme !== 'system') return;
-
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => applyTheme('system');
-
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
-  }, [theme]);
-
-  const effectiveTheme = theme === 'system' ? getSystemTheme() : theme;
+  }, [theme, applyTheme]);
 
   return {
     theme,
+    resolvedTheme,
+    isDark: resolvedTheme === 'dark',
     setTheme,
-    effectiveTheme,
-    isDark: effectiveTheme === 'dark',
+    toggleTheme,
   };
 }

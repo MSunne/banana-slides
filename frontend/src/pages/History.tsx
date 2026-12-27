@@ -1,12 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useTranslation } from 'react-i18next';
-import { Home, Trash2, Sun, Moon, AlertTriangle, Inbox } from 'lucide-react';
-import logoUrl from '@/assets/logo.png';
-import { Button, Loading, Card, Pagination, useToast, useConfirm } from '@/components/shared';
+import { Trash2, AlertTriangle, Inbox, Plus } from 'lucide-react';
+import { Button, Loading, Card, Pagination, useToast, useConfirm, AppHeader, Footer } from '@/components/shared';
 import { ProjectCard } from '@/components/history/ProjectCard';
 import { useProjectStore } from '@/store/useProjectStore';
-import { useTheme } from '@/hooks/useTheme';
 import { useT } from '@/hooks/useT';
 import * as api from '@/api/endpoints';
 import { normalizeProject } from '@/utils';
@@ -16,14 +13,14 @@ import type { Project } from '@/types';
 // 页面特有翻译 - AI 可以直接看到所有文案
 const historyI18n = {
   zh: {
-    home: { title: '蕉幻', actions: { createProject: '创建新项目' } },
-    nav: { home: '主页' },
+    home: { title: '理想学 · 教师备课', actions: { createProject: '新建备课课件' } },
+    nav: { home: '备课台' },
     settings: { language: { label: '界面语言' }, theme: { light: '浅色', dark: '深色' } },
     history: {
-      title: '历史项目',
-      subtitle: '查看和管理你的所有项目',
-      noProjects: '暂无历史项目',
-      createFirst: '创建你的第一个项目开始使用吧',
+      title: '我的课件库',
+      subtitle: '独立保存您制作的每一份课堂课件，随时打开编辑或导出',
+      noProjects: '还没有制作过课件',
+      createFirst: '回到备课台，开始整理您的第一份课堂课件吧',
       selectedCount: '已选择 {{count}} 项',
       cancelSelect: '取消选择',
       batchDelete: '批量删除',
@@ -44,7 +41,7 @@ const historyI18n = {
     },
   },
   en: {
-    home: { title: 'Banana Slides', actions: { createProject: 'Create New Project' } },
+    home: { title: '理想学 · 教师备课', actions: { createProject: 'Create New Deck' } },
     nav: { home: 'Home' },
     settings: { language: { label: 'Interface Language' }, theme: { light: 'Light', dark: 'Dark' } },
     history: {
@@ -78,9 +75,7 @@ const PAGE_SIZE_KEY = 'history_page_size';
 
 export const History: React.FC = () => {
   const navigate = useNavigate();
-  const { i18n } = useTranslation();
-  const t = useT(historyI18n); // 组件内翻译 + 自动 fallback 到全局
-  const { isDark, setTheme } = useTheme();
+  const t = useT(historyI18n);
   const { syncProject, setCurrentProject } = useProjectStore();
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -372,78 +367,47 @@ export const History: React.FC = () => {
   }, [handleSaveEdit, handleCancelEdit]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-banana-50 dark:from-background-primary via-white dark:via-background-primary to-gray-50 dark:to-background-primary">
-      {/* 导航栏 */}
-      <nav className="h-14 md:h-16 bg-white dark:bg-background-secondary shadow-sm dark:shadow-background-primary/30 border-b border-gray-100 dark:border-border-primary">
-        <div className="max-w-7xl mx-auto px-3 md:px-4 h-full flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <img src={logoUrl} alt="" className="w-8 h-8 md:w-10 md:h-10 object-contain rounded-lg" />
-            <span className="text-lg md:text-xl font-bold text-gray-900 dark:text-foreground-primary">{t('home.title')}</span>
-          </div>
-          <div className="flex items-center gap-2 md:gap-4">
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<Home size={16} className="md:w-[18px] md:h-[18px]" />}
-              onClick={() => navigate('/')}
-              className="text-xs md:text-sm"
-            >
-              {t('nav.home')}
-            </Button>
-            {/* 分隔线 */}
-            <div className="h-5 w-px bg-gray-300 dark:bg-border-primary" />
-            {/* 语言切换按钮 */}
-            <button
-              onClick={() => i18n.changeLanguage(i18n.language?.startsWith('zh') ? 'en' : 'zh')}
-              className="px-2 py-1 text-xs font-medium text-gray-600 dark:text-foreground-tertiary hover:text-gray-900 dark:hover:text-gray-100 hover:bg-banana-100/60 dark:hover:bg-background-hover rounded-md transition-all"
-              title={t('settings.language.label')}
-            >
-              {i18n.language?.startsWith('zh') ? 'EN' : '中'}
-            </button>
-            {/* 主题切换按钮 */}
-            <button
-              onClick={() => setTheme(isDark ? 'light' : 'dark')}
-              className="p-1.5 text-gray-600 dark:text-foreground-tertiary hover:text-gray-900 dark:hover:text-gray-100 hover:bg-banana-100/60 dark:hover:bg-background-hover rounded-md transition-all"
-              title={isDark ? t('settings.theme.light') : t('settings.theme.dark')}
-            >
-              {isDark ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
-          </div>
-        </div>
-      </nav>
+    <div className="min-h-screen editorial-hero-bg flex flex-col">
+      <AppHeader />
 
       {/* 主内容 */}
-      <main className="max-w-6xl mx-auto px-3 md:px-4 py-6 md:py-8">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-6 py-7 md:py-10">
         <div className="mb-6 md:mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-foreground-primary mb-1 md:mb-2">{t('history.title')}</h1>
-            <p className="text-sm md:text-base text-gray-600 dark:text-foreground-tertiary">{t('history.subtitle')}</p>
+            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-foreground-primary mb-1">{t('history.title')}</h1>
+            <p className="text-sm text-foreground-secondary">{t('history.subtitle')}</p>
           </div>
-          {projects.length > 0 && selectedProjects.size > 0 && (
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-gray-600 dark:text-foreground-tertiary">
-                {t('history.selectedCount', { count: selectedProjects.size })}
-              </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSelectedProjects(new Set())}
-                disabled={isDeleting}
-              >
-                {t('history.cancelSelect')}
+          <div className="flex items-center gap-3">
+            {projects.length > 0 && selectedProjects.size > 0 ? (
+              <>
+                <span className="text-sm text-foreground-secondary">
+                  {t('history.selectedCount', { count: selectedProjects.size })}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setSelectedProjects(new Set())}
+                  disabled={isDeleting}
+                >
+                  {t('history.cancelSelect')}
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  icon={<Trash2 size={15} />}
+                  onClick={handleBatchDelete}
+                  disabled={isDeleting}
+                  loading={isDeleting}
+                >
+                  {t('history.batchDelete')}
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" icon={<Plus size={15} />} onClick={() => navigate('/')}>
+                {t('home.actions.createProject')}
               </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Trash2 size={16} />}
-                onClick={handleBatchDelete}
-                disabled={isDeleting}
-                loading={isDeleting}
-              >
-                {t('history.batchDelete')}
-              </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {isLoading ? (
@@ -527,6 +491,7 @@ export const History: React.FC = () => {
           </div>
         )}
       </main>
+      <Footer />
       <ToastContainer />
       {ConfirmDialog}
     </div>

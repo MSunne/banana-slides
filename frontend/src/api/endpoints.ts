@@ -157,13 +157,12 @@ export const generateOutlineStream = async (
   lockPageCount?: boolean,
 ): Promise<void> => {
   const lang = language || await getStoredOutputLanguage();
-  const accessCode = localStorage.getItem('banana-access-code');
 
   const response = await fetch(`${getBaseURL()}/api/projects/${projectId}/generate/outline/stream`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(accessCode ? { 'X-Access-Code': accessCode } : {}),
     },
     body: JSON.stringify({ language: lang, lock_page_count: lockPageCount }),
   });
@@ -270,13 +269,12 @@ export const generateDescriptionsStream = async (
   detailLevel?: string,
 ): Promise<void> => {
   const lang = language || await getStoredOutputLanguage();
-  const accessCode = localStorage.getItem('banana-access-code');
 
   const response = await fetch(`${getBaseURL()}/api/projects/${projectId}/generate/descriptions/stream`, {
     method: 'POST',
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(accessCode ? { 'X-Access-Code': accessCode } : {}),
     },
     body: JSON.stringify({ language: lang, detail_level: detailLevel || 'default' }),
   });

@@ -30,6 +30,7 @@ from utils import (
     success_response, error_response, not_found, bad_request,
     parse_page_ids_from_body, get_filtered_pages
 )
+from utils.auth import check_and_record_quota, get_current_teacher, is_auth_enforced
 
 logger = logging.getLogger(__name__)
 
@@ -208,10 +209,18 @@ def list_projects():
         limit = min(max(1, limit), 100)  # Between 1-100
         offset = max(0, offset)  # Non-negative
 
-        # Get total count for pagination
-        total = Project.query.count()
+        # Scope projects to current teacher
+        teacher = get_current_teacher()
+        base_query = Project.query
+        if teacher:
+            base_query = base_query.filter(Project.teacher_id == teacher.id)
+        elif is_auth_enforced():
+            base_query = base_query.filter(Project.id == '__none__')
 
-        projects = Project.query\
+        # Get total count for pagination
+        total = base_query.count()
+
+        projects = base_query\
             .options(joinedload(Project.pages))\
             .order_by(desc(Project.updated_at))\
             .limit(limit)\
@@ -277,8 +286,16 @@ def create_project():
             except ValueError as e:
                 return bad_request(str(e))
 
+        # Check teacher daily quota before creating project
+        ok, quota_err = check_and_record_quota('project_create', count=1)
+        if not ok:
+            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+
+        teacher = get_current_teacher()
+
         # Create project
         project = Project(
+            teacher_id=teacher.id if teacher else None,
             creation_type=creation_type,
             idea_prompt=content if creation_type == 'idea' else None,
             outline_text=content if creation_type == 'outline' else None,
@@ -1094,7 +1111,11 @@ def generate_images(project_id):
         )
         if not ref_image_path and not project.template_style and not has_page_template:
             return bad_request("请先上传模板图片或添加风格描述。")
-        
+
+        ok, quota_err = check_and_record_quota('image_generate', count=len(pages), project_id=project_id)
+        if not ok:
+            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+
         # Reconstruct outline from pages with part structure
         outline = _reconstruct_outline_from_pages(pages)
         
@@ -1455,8 +1476,15 @@ def create_ppt_renovation_project():
         template_style = request.form.get('template_style', '').strip() or None
         language = request.form.get('language', current_app.config.get('OUTPUT_LANGUAGE', 'zh'))
 
+        ok, quota_err = check_and_record_quota('project_create', count=1)
+        if not ok:
+            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+
+        teacher = get_current_teacher()
+
         # Create project
         project = Project(
+            teacher_id=teacher.id if teacher else None,
             creation_type='ppt_renovation',
             template_style=template_style,
             status='DRAFT'

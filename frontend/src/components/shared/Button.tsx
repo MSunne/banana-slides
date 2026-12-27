@@ -2,7 +2,7 @@ import React from 'react';
 import { cn } from '@/utils';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   size?: 'sm' | 'md' | 'lg';
   loading?: boolean;
   icon?: React.ReactNode;
@@ -18,28 +18,34 @@ export const Button: React.FC<ButtonProps> = ({
   disabled,
   ...props
 }) => {
-  const baseStyles = 'inline-flex items-center justify-center font-semibold rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-banana-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation';
+  const baseStyles =
+    'inline-flex items-center justify-center font-medium rounded-full transition-all duration-200 ' +
+    'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/70 focus-visible:ring-offset-2 ' +
+    'focus-visible:ring-offset-background-primary disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation select-none';
 
   const variants = {
-    primary: 'bg-gradient-to-r from-banana-500 to-banana-600 text-black hover:shadow-yellow hover:-translate-y-0.5 active:translate-y-0 shadow-md',
-    secondary: 'bg-white dark:bg-background-secondary border border-banana-500 text-black dark:text-foreground-primary hover:bg-banana-50 dark:hover:bg-background-hover',
-    ghost: 'bg-transparent text-gray-700 dark:text-foreground-secondary hover:bg-gray-100 dark:hover:bg-background-secondary',
+    primary:
+      'bg-gradient-to-r from-[#F28133] to-[#E45819] text-white shadow-brand ' +
+      'hover:from-[#F07827] hover:to-[#D94F14] hover:-translate-y-0.5 active:translate-y-0',
+    secondary:
+      'bg-brand-pale dark:bg-brand-pale border border-brand-border text-brand-ink ' +
+      'hover:bg-[#FBE7D0] dark:hover:bg-[#3A2A20]',
+    ghost:
+      'bg-transparent text-foreground-secondary hover:text-foreground-primary hover:bg-background-hover',
+    danger:
+      'bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 ' +
+      'hover:bg-red-100 dark:hover:bg-red-950/70',
   };
-  
+
   const sizes = {
-    sm: 'h-8 px-3 text-sm',
-    md: 'h-10 px-6 text-base',
-    lg: 'h-12 px-8 text-lg',
+    sm: 'h-8 px-3.5 text-sm',
+    md: 'h-10 px-5 text-sm',
+    lg: 'h-12 px-7 text-base font-semibold',
   };
 
   return (
     <button
-      className={cn(
-        baseStyles,
-        variants[variant],
-        sizes[size],
-        className
-      )}
+      className={cn(baseStyles, variants[variant], sizes[size], className)}
       disabled={disabled || loading}
       {...props}
     >
@@ -50,14 +56,7 @@ export const Button: React.FC<ButtonProps> = ({
           fill="none"
           viewBox="0 0 24 24"
         >
-          <circle
-            className="opacity-25"
-            cx="12"
-            cy="12"
-            r="10"
-            stroke="currentColor"
-            strokeWidth="4"
-          />
+          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path
             className="opacity-75"
             fill="currentColor"
@@ -65,11 +64,8 @@ export const Button: React.FC<ButtonProps> = ({
           />
         </svg>
       )}
-      {!loading && icon && (
-        <span className={children ? 'mr-2' : ''}>{icon}</span>
-      )}
+      {!loading && icon && <span className={children ? 'mr-1.5 flex items-center' : 'flex items-center'}>{icon}</span>}
       {children}
     </button>
   );
 };
-

@@ -5,6 +5,7 @@ import logging
 from flask import Blueprint, request, current_app
 from models import db, Project, Page, PageImageVersion, Task
 from utils import success_response, error_response, not_found, bad_request
+from utils.auth import check_and_record_quota
 from services import FileService, ProjectContext
 from services.ai_service_manager import get_ai_service
 from services.task_manager import (
@@ -454,6 +455,10 @@ def generate_page_image(project_id, page_id):
         desc_content = page.get_description_content()
         if not desc_content:
             return bad_request("Page must have description content first")
+
+        ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=project_id)
+        if not ok:
+            return error_response('QUOTA_EXCEEDED', quota_err, 429)
         
         # Reconstruct full outline with part structure
         all_pages = Page.query.filter_by(project_id=project_id).order_by(Page.order_index).all()
@@ -638,6 +643,10 @@ def edit_page_image(project_id, page_id):
         project = Project.query.get(project_id)
         if not project:
             return not_found('Project')
+
+        ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=project_id)
+        if not ok:
+            return error_response('QUOTA_EXCEEDED', quota_err, 429)
         
         # Initialize services
         ai_service = get_ai_service()

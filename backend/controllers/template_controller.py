@@ -5,6 +5,7 @@ import logging
 from flask import Blueprint, request, current_app
 from models import db, Project, UserTemplate, UserStyleTemplate
 from utils import success_response, error_response, not_found, bad_request, allowed_file
+from utils.auth import get_current_admin, get_current_teacher, is_auth_enforced
 from services import FileService
 from datetime import datetime
 
@@ -154,9 +155,12 @@ def upload_user_template():
         # Generate thumbnail for faster loading
         thumb_path = file_service.save_user_template_thumbnail(template_id, file_path)
 
+        teacher = get_current_teacher()
+
         # Create template record with file_path already set
         template = UserTemplate(
             id=template_id,
+            teacher_id=teacher.id if teacher else None,
             name=name,
             file_path=file_path,
             thumb_path=thumb_path,
@@ -188,7 +192,13 @@ def list_user_templates():
     GET /api/user-templates - Get list of user templates
     """
     try:
-        templates = UserTemplate.query.order_by(UserTemplate.created_at.desc()).all()
+        teacher = get_current_teacher()
+        query = UserTemplate.query
+        if teacher:
+            query = query.filter(UserTemplate.teacher_id == teacher.id)
+        elif is_auth_enforced() and not get_current_admin():
+            query = query.filter(UserTemplate.id == '__none__')
+        templates = query.order_by(UserTemplate.created_at.desc()).all()
         
         return success_response({
             'templates': [template.to_dict() for template in templates]
@@ -207,6 +217,10 @@ def delete_user_template(template_id):
         template = UserTemplate.query.get(template_id)
         
         if not template:
+            return not_found('UserTemplate')
+
+        teacher = get_current_teacher()
+        if teacher and template.teacher_id != teacher.id:
             return not_found('UserTemplate')
         
         # Delete template file
@@ -239,8 +253,10 @@ def create_user_style_template():
             return bad_request("Name and description are required")
 
         import uuid
+        teacher = get_current_teacher()
         template = UserStyleTemplate(
             id=str(uuid.uuid4()),
+            teacher_id=teacher.id if teacher else None,
             name=name,
             description=description,
             color=data.get('color'),
@@ -256,7 +272,13 @@ def create_user_style_template():
 @user_style_template_bp.route('', methods=['GET'])
 def list_user_style_templates():
     try:
-        templates = UserStyleTemplate.query.order_by(UserStyleTemplate.created_at.desc()).all()
+        teacher = get_current_teacher()
+        query = UserStyleTemplate.query
+        if teacher:
+            query = query.filter(UserStyleTemplate.teacher_id == teacher.id)
+        elif is_auth_enforced() and not get_current_admin():
+            query = query.filter(UserStyleTemplate.id == '__none__')
+        templates = query.order_by(UserStyleTemplate.created_at.desc()).all()
         return success_response({
             'templates': [t.to_dict() for t in templates]
         })
@@ -269,6 +291,9 @@ def delete_user_style_template(template_id):
     try:
         template = UserStyleTemplate.query.get(template_id)
         if not template:
+            return not_found('UserStyleTemplate')
+        teacher = get_current_teacher()
+        if teacher and template.teacher_id != teacher.id:
             return not_found('UserStyleTemplate')
         db.session.delete(template)
         db.session.commit()

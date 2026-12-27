@@ -1,29 +1,22 @@
 import { useEffect } from 'react';
 import { BrowserRouter, HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Home } from './pages/Home';
-import { Landing } from './pages/Landing';
 import { History } from './pages/History';
 import { OutlineEditor } from './pages/OutlineEditor';
 import { DetailEditor } from './pages/DetailEditor';
 import { TemplateSetupPage } from './pages/TemplateSetupPage';
 import { SlidePreview } from './pages/SlidePreview';
-import { SettingsPage } from './pages/Settings';
+import { TeacherAuth } from './pages/TeacherAuth';
+import { LegalPage } from './pages/LegalPage';
+import { AdminLogin } from './pages/admin/AdminLogin';
+import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { useProjectStore } from './store/useProjectStore';
-import { useToast, AccessCodeGuard, DesktopTitleBar, UpdateChecker } from './components/shared';
-import { getDesktopTopInset } from './components/shared/UpdateChecker';
+import { useToast, TeacherGuard } from './components/shared';
 import { isDesktop } from '@/utils';
 
 function App() {
-  const { currentProject, syncProject, error, setError } = useProjectStore();
+  const { error, setError } = useProjectStore();
   const { show, ToastContainer } = useToast();
-
-  // 恢复项目状态
-  useEffect(() => {
-    const savedProjectId = localStorage.getItem('currentProjectId');
-    if (savedProjectId && !currentProject) {
-      syncProject();
-    }
-  }, [currentProject, syncProject]);
 
   // 显示全局错误
   useEffect(() => {
@@ -33,35 +26,75 @@ function App() {
     }
   }, [error, setError, show]);
 
+  const Router = isDesktop ? HashRouter : BrowserRouter;
 
   return (
-    <>
-      <UpdateChecker />
-      <div style={isDesktop ? { paddingTop: `${getDesktopTopInset()}px` } : undefined}>
-        <AccessCodeGuard>
-          {(() => {
-            const Router = isDesktop ? HashRouter : BrowserRouter;
-            return (
-              <Router>
-                <DesktopTitleBar />
-                <Routes>
-                  <Route path="/" element={<Home />} />
-                  <Route path="/landing" element={<Landing />} />
-                  <Route path="/history" element={<History />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                  <Route path="/project/:projectId/outline" element={<OutlineEditor />} />
-                  <Route path="/project/:projectId/detail" element={<DetailEditor />} />
-                  <Route path="/project/:projectId/template-setup" element={<TemplateSetupPage />} />
-                  <Route path="/project/:projectId/preview" element={<SlidePreview />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-                <ToastContainer />
-              </Router>
-            );
-          })()}
-        </AccessCodeGuard>
-      </div>
-    </>
+    <Router>
+      <Routes>
+        {/* 公开认证与法律协议路由 */}
+        <Route path="/auth" element={<TeacherAuth />} />
+        <Route path="/landing" element={<Navigate to="/auth" replace />} />
+        <Route path="/legal/terms" element={<LegalPage initialTab="terms" />} />
+        <Route path="/legal/privacy" element={<LegalPage initialTab="privacy" />} />
+
+        {/* 独立管理员后台路由 */}
+        <Route path="/admin/login" element={<AdminLogin />} />
+        <Route path="/admin/*" element={<AdminDashboard />} />
+        <Route path="/settings" element={<Navigate to="/admin" replace />} />
+
+        {/* 教师认证受保护工作台路由 */}
+        <Route
+          path="/"
+          element={
+            <TeacherGuard>
+              <Home />
+            </TeacherGuard>
+          }
+        />
+        <Route
+          path="/history"
+          element={
+            <TeacherGuard>
+              <History />
+            </TeacherGuard>
+          }
+        />
+        <Route
+          path="/project/:projectId/outline"
+          element={
+            <TeacherGuard>
+              <OutlineEditor />
+            </TeacherGuard>
+          }
+        />
+        <Route
+          path="/project/:projectId/detail"
+          element={
+            <TeacherGuard>
+              <DetailEditor />
+            </TeacherGuard>
+          }
+        />
+        <Route
+          path="/project/:projectId/template-setup"
+          element={
+            <TeacherGuard>
+              <TemplateSetupPage />
+            </TeacherGuard>
+          }
+        />
+        <Route
+          path="/project/:projectId/preview"
+          element={
+            <TeacherGuard>
+              <SlidePreview />
+            </TeacherGuard>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <ToastContainer />
+    </Router>
   );
 }
 

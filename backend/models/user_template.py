@@ -13,6 +13,7 @@ class UserTemplate(db.Model):
     __tablename__ = 'user_templates'
 
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    teacher_id = db.Column(db.String(36), db.ForeignKey('teachers.id'), nullable=True, index=True)
     name = db.Column(db.String(200), nullable=True)  # Optional template name
     file_path = db.Column(db.String(500), nullable=False)
     thumb_path = db.Column(db.String(500), nullable=True)  # Thumbnail path for faster loading

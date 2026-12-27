@@ -1,18 +1,17 @@
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Settings, ImagePlus, FolderOpen, Globe, Sun, Moon, Monitor, ChevronDown, ZoomIn, ZoomOut, RefreshCw } from 'lucide-react';
+import { ImagePlus, FolderOpen, Globe, Sun, Moon, Monitor, ChevronDown, ZoomIn, ZoomOut, RefreshCw } from 'lucide-react';
 import { useTheme } from '@/hooks/useTheme';
 import { useT } from '@/hooks/useT';
 import { DESKTOP_TITLEBAR_HEIGHT, isDesktop } from '@/utils';
-import logoUrl from '@/assets/logo.png';
+import { BrandMark } from './BrandMark';
 
 const titleBarI18n = {
   zh: {
     materialGenerate: '素材生成',
     materialCenter: '素材中心',
     history: '历史',
-    settings: '设置',
     themeLight: '浅色',
     themeDark: '深色',
     themeSystem: '跟随系统',
@@ -25,7 +24,6 @@ const titleBarI18n = {
     materialGenerate: 'Generate',
     materialCenter: 'Materials',
     history: 'History',
-    settings: 'Settings',
     themeLight: 'Light',
     themeDark: 'Dark',
     themeSystem: 'System',
@@ -119,9 +117,9 @@ export function DesktopTitleBar() {
           transform: isMac ? `translate(${macBrandOffset}px, 0)` : undefined,
         }}
       >
-        <img src={logoUrl} alt="" style={{ width: 18, height: 18, display: 'block', flexShrink: 0 }} />
+        <BrandMark size={18} />
         <span style={{ fontSize: 13, fontWeight: 600, lineHeight: '18px', color: isDark ? '#e4e4e7' : '#374151', letterSpacing: '0.2px' }}>
-          Banana Slides
+          理想学 · 教师备课
         </span>
       </div>
 
@@ -149,10 +147,6 @@ export function DesktopTitleBar() {
         </button>
         <button className={navBtnClass} onClick={() => navigate('/history')}>
           <span>{t('history')}</span>
-        </button>
-        <button className={navBtnClass} onClick={() => navigate('/settings')}>
-          <Settings size={14} />
-          <span>{t('settings')}</span>
         </button>
 
         <div style={{ width: 1, height: 16, backgroundColor: isDark ? '#3f3f46' : '#d1d5db', margin: '0 4px' }} />

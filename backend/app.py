@@ -40,6 +40,8 @@ from controllers.material_controller import material_bp, material_global_bp
 from controllers.reference_file_controller import reference_file_bp
 from controllers.settings_controller import settings_bp
 from controllers.openai_oauth_controller import openai_oauth_bp
+from controllers.auth_controller import public_bp, auth_bp
+from controllers.admin_controller import admin_bp
 from controllers import project_bp, page_bp, template_bp, user_template_bp, user_style_template_bp, export_bp, file_bp, style_bp, template_assets_bp, page_template_bp, template_mode_bp
 
 
@@ -144,11 +146,14 @@ def create_app():
 
     # Initialize extensions
     db.init_app(app)
-    CORS(app, origins=cors_origins)
+    CORS(app, origins=cors_origins, supports_credentials=True)
     # Database migrations (Alembic via Flask-Migrate)
     Migrate(app, db)
     
     # Register blueprints
+    app.register_blueprint(public_bp)
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(admin_bp)
     app.register_blueprint(project_bp)
     app.register_blueprint(page_bp)
     app.register_blueprint(template_bp)
@@ -195,46 +200,117 @@ def create_app():
                 repair_desktop_settings_schema(db)
         # Load settings from database and sync to app.config
         _load_settings_to_config(app)
+        # Bootstrap SQL PlatformSettings and initial Admin user (no restart needed)
+        try:
+            from models import PlatformSettings
+            from utils.auth import ensure_default_admin_exists
+            PlatformSettings.get_settings()
+            ensure_default_admin_exists()
+        except Exception as bootstrap_err:
+            logging.getLogger(__name__).debug(f"Platform bootstrap skipped: {bootstrap_err}")
 
-    # Access code enforcement on all /api/ routes
+    # Unified SQL hot-sync + dual-track cookie auth + project tenant isolation guard
     @app.before_request
-    def _enforce_access_code():
-        from flask import request, jsonify
-        expected = os.getenv('ACCESS_CODE', '').strip()
-        if not expected:
-            return  # not enabled
-        if not request.path.startswith('/api/'):
-            return  # non-API routes (health, static, etc.)
-        if request.path.startswith('/api/access-code/'):
-            return  # allow check/verify endpoints
-        code = request.headers.get('X-Access-Code', '')
-        if hmac.compare_digest(code, expected):
-            return
-        return jsonify({'error': 'Access code required'}), 403
+    def _enforce_platform_security_and_hot_sync():
+        from flask import request
+        from models import Project
+        from models.teacher import (
+            TEACHER_STATUS_APPROVED,
+            TEACHER_STATUS_DISABLED,
+            TEACHER_STATUS_PENDING,
+            TEACHER_STATUS_REJECTED,
+        )
+        from services.runtime_settings_sync import ensure_settings_fresh
+        from utils.auth import get_current_admin, get_current_teacher, is_auth_enforced
+        from utils.response import error_response, not_found
+
+        if request.method == 'OPTIONS':
+            return None
+
+        path = request.path or ''
+
+        # Hot-reload SQL Settings if changed by Admin (zero-restart across workers)
+        if path.startswith('/api/') and not path.startswith('/api/public/'):
+            ensure_settings_fresh(app)
+
+        if not is_auth_enforced():
+            return None
+
+        # Public allow-list
+        if (
+            path in ('/', '/health')
+            or path.startswith('/api/public/')
+            or path.startswith('/api/auth/')
+            or path.startswith('/api/admin/auth/')
+            or path.startswith('/api/access-code/')
+            or path.startswith('/files/avatars/')
+            or path.startswith('/files/brand/')
+        ):
+            return None
+
+        # Admin-only endpoints (platform management + global AI provider settings)
+        if (
+            path.startswith('/api/admin/')
+            or path.startswith('/api/settings')
+        ):
+            admin = get_current_admin()
+            if not admin:
+                return error_response('ADMIN_UNAUTHORIZED', '请先登录平台管理后台', 401)
+            return None
+
+        # Teacher-protected APIs and static files
+        if path.startswith('/api/') or path.startswith('/files/'):
+            admin = get_current_admin()
+            teacher = get_current_teacher()
+
+            if not teacher and admin:
+                return None
+
+            if not teacher:
+                return error_response('UNAUTHORIZED', '请先完成教师登录或认证', 401)
+
+            if teacher.status == TEACHER_STATUS_PENDING:
+                return error_response('TEACHER_PENDING_APPROVAL', '您的教师认证正在审核中，请耐心等待管理员授权', 403)
+            if teacher.status == TEACHER_STATUS_REJECTED:
+                return error_response(
+                    'TEACHER_REJECTED',
+                    f"您的认证申请未通过：{teacher.reject_reason or '请修改资料后重新提交'}",
+                    403,
+                )
+            if teacher.status == TEACHER_STATUS_DISABLED:
+                return error_response('TEACHER_DISABLED', '您的账号已被停用，请联系平台管理员', 403)
+            if teacher.status != TEACHER_STATUS_APPROVED:
+                return error_response('TEACHER_FORBIDDEN', '当前账号暂无访问权限', 403)
+
+            # Enforce strict project ownership across all project-scoped APIs and /files/<project_id>/*
+            view_args = request.view_args or {}
+            pid = view_args.get('project_id')
+            if pid and pid not in ('all', 'global', 'none'):
+                proj = db.session.get(Project, pid)
+                if not proj or proj.teacher_id != teacher.id:
+                    return not_found('Project')
+
+        return None
 
     # Health check endpoint
     @app.route('/health')
     def health_check():
-        return {'status': 'ok', 'message': 'Banana Slides API is running'}
+        brand = '理想学 · 教师备课'
+        try:
+            from models import PlatformSettings
+            brand = PlatformSettings.get_settings().brand_name
+        except Exception:
+            pass
+        return {'status': 'ok', 'message': f'{brand} API is running'}
 
-    # Access code verification
+    # Legacy access-code endpoint kept as disabled no-op for compatibility
     @app.route('/api/access-code/check', methods=['GET'])
     def check_access_code():
-        """Check if access code protection is enabled"""
-        enabled = bool(os.getenv('ACCESS_CODE', '').strip())
-        return {'data': {'enabled': enabled}}
+        return {'data': {'enabled': False}}
 
     @app.route('/api/access-code/verify', methods=['POST'])
     def verify_access_code():
-        """Verify the provided access code"""
-        from flask import request, jsonify
-        expected = os.getenv('ACCESS_CODE', '').strip()
-        if not expected:
-            return {'data': {'valid': True}}
-        code = (request.json or {}).get('code', '')
-        if hmac.compare_digest(code, expected):
-            return {'data': {'valid': True}}
-        return jsonify({'error': 'Invalid access code'}), 403
+        return {'data': {'valid': True}}
     
     # Output language endpoint
     @app.route('/api/output-language', methods=['GET'])
@@ -254,13 +330,19 @@ def create_app():
     # Root endpoint
     @app.route('/')
     def index():
+        brand = '理想学 · 教师备课'
+        try:
+            from models import PlatformSettings
+            brand = PlatformSettings.get_settings().brand_name
+        except Exception:
+            pass
         return {
-            'name': 'Banana Slides API',
+            'name': f'{brand} API',
             'version': '1.0.0',
-            'description': 'AI-powered PPT generation service',
+            'description': '面向一线教师免费开放的备课课件服务',
             'endpoints': {
                 'health': '/health',
-                'api_docs': '/api',
+                'bootstrap': '/api/public/bootstrap',
                 'projects': '/api/projects'
             }
         }
@@ -414,6 +496,9 @@ def _load_settings_to_config(app):
                 logging.info(f"Loaded LazyLLM API keys for vendors: {[v for v, k in keys.items() if k and v.lower() in ALLOWED_LAZYLLM_VENDORS]}")
             except (json.JSONDecodeError, TypeError):
                 logging.warning("Failed to parse lazyllm_api_keys from settings")
+
+        from services.runtime_settings_sync import mark_settings_synced
+        mark_settings_synced(settings.updated_at)
 
     except Exception as e:
         if isinstance(e, SQLAlchemyError) and "no such table: settings" in str(e):
@@ -578,7 +663,7 @@ if __name__ == '__main__':
         logging.info(
             "\n"
             "╔══════════════════════════════════════╗\n"
-            "║   🍌 Banana Slides API Server 🍌   ║\n"
+            "║     理想学 · 教师备课 API Server     ║\n"
             "╚══════════════════════════════════════╝\n"
             f"Server starting on: http://localhost:{port}\n"
             f"Output Language: {Config.OUTPUT_LANGUAGE}\n"
@@ -600,7 +685,7 @@ if __name__ == '__main__':
     logging.info(
         "\n"
         "╔══════════════════════════════════════╗\n"
-        "║   🍌 Banana Slides API Server 🍌   ║\n"
+        "║     理想学 · 教师备课 API Server     ║\n"
         "╚══════════════════════════════════════╝\n"
         f"Server starting on: http://localhost:{port}\n"
         f"Output Language: {Config.OUTPUT_LANGUAGE}\n"

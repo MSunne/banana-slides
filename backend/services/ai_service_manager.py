@@ -104,7 +104,11 @@ def get_ai_service(force_new: bool = False) -> AIService:
         changes in Flask config, new providers will be created automatically.
     """
     global _ai_service_instance
-    
+
+    if has_app_context() and not force_new:
+        from services.runtime_settings_sync import ensure_settings_fresh
+        ensure_settings_fresh()
+
     if force_new:
         with _lock:
             logger.info("Force creating new AIService instance")

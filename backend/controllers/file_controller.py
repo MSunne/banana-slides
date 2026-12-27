@@ -2,7 +2,9 @@
 File Controller - handles static file serving
 """
 from flask import Blueprint, send_from_directory, current_app
+from models import Material, UserTemplate
 from utils import error_response, not_found
+from utils.auth import get_current_admin, get_current_teacher, is_auth_enforced
 from utils.path_utils import find_file_with_prefix
 import os
 from pathlib import Path
@@ -90,6 +92,38 @@ def serve_template_asset(project_id, asset_id, filename):
         return error_response('SERVER_ERROR', str(e), 500)
 
 
+@file_bp.route('/avatars/<filename>', methods=['GET'])
+def serve_avatar(filename):
+    """GET /files/avatars/{filename} - Serve public teacher avatars."""
+    try:
+        safe_filename = secure_filename(filename)
+        if not safe_filename:
+            return not_found('File')
+        file_dir = os.path.join(current_app.config['UPLOAD_FOLDER'], 'avatars')
+        file_path = os.path.join(file_dir, safe_filename)
+        if not os.path.isfile(file_path):
+            return not_found('File')
+        return send_from_directory(file_dir, safe_filename)
+    except Exception as e:
+        return error_response('SERVER_ERROR', str(e), 500)
+
+
+@file_bp.route('/brand/<filename>', methods=['GET'])
+def serve_brand_asset(filename):
+    """GET /files/brand/{filename} - Serve public custom brand logos uploaded via Admin."""
+    try:
+        safe_filename = secure_filename(filename)
+        if not safe_filename:
+            return not_found('File')
+        file_dir = os.path.join(current_app.config['UPLOAD_FOLDER'], 'brand')
+        file_path = os.path.join(file_dir, safe_filename)
+        if not os.path.isfile(file_path):
+            return not_found('File')
+        return send_from_directory(file_dir, safe_filename)
+    except Exception as e:
+        return error_response('SERVER_ERROR', str(e), 500)
+
+
 @file_bp.route('/user-templates/<template_id>/<filename>', methods=['GET'])
 def serve_user_template(template_id, filename):
     """
@@ -100,6 +134,12 @@ def serve_user_template(template_id, filename):
         filename: File name
     """
     try:
+        if is_auth_enforced() and not get_current_admin():
+            teacher = get_current_teacher()
+            tpl = UserTemplate.query.get(template_id)
+            if not teacher or not tpl or tpl.teacher_id != teacher.id:
+                return not_found('File')
+
         # Construct file path
         file_dir = os.path.join(
             current_app.config['UPLOAD_FOLDER'],
@@ -133,6 +173,12 @@ def serve_global_material(filename):
     """
     try:
         safe_filename = secure_filename(filename)
+        if is_auth_enforced() and not get_current_admin():
+            teacher = get_current_teacher()
+            mat = Material.query.filter_by(filename=safe_filename).first()
+            if not teacher or not mat or mat.teacher_id != teacher.id:
+                return not_found('File')
+
         # Construct file path
         file_dir = os.path.join(
             current_app.config['UPLOAD_FOLDER'],

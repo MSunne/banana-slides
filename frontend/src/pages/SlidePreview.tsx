@@ -9,7 +9,7 @@ import { devLog } from '@/utils/logger';
 // 组件内翻译
 const previewI18n = {
   zh: {
-    home: { title: '蕉幻' },
+    home: { title: '理想学 · 教师备课' },
     nav: { home: '主页', materialGenerate: '素材生成' },
     slidePreview: {
       pageGenerating: "该页面正在生成中，请稍候...", generationStarted: "已开始生成图片，请稍候...",
@@ -70,7 +70,6 @@ const previewI18n = {
       videoNarrationGenerateMissing: "自动为缺失旁白的页面生成讲稿",
       videoUseElevenLabs: "使用 ElevenLabs 语音合成",
       videoElevenLabsNoKey: "尚未配置 ElevenLabs API Key，语音合成将无法使用。",
-      videoElevenLabsGoSettings: "前往设置",
       videoEnableKenBurns: "启用画面动效",
       videoKenBurnsTip: "为每页幻灯片添加缓慢的缩放或平移动画，让视频画面更有节奏感",
       videoIncludeNoImage: "包含未配图页面（生成占位帧）",
@@ -88,7 +87,7 @@ const previewI18n = {
       editablePptxSimpleHelp: "了解仅文字可编辑模式",
       editablePptxIconTransparent: "图标透明背景",
       editablePptxIconTransparentDesc: "对识别为图标的图片调用本地 RMBG-2.0 模型抠出透明背景，避免原 PPT 底色与新底色冲突。",
-      editablePptxModelHint: "首次启用会下载约 512MB 模型到 ~/.cache/banana-slides/models/，CPU 推理对内存要求较高，建议机器有 ≥ 16GB 可用内存。",
+      editablePptxModelHint: "首次导出可编辑版式时会初始化本地识图组件，若等待时间稍长请耐心等候。",
       editablePptxRangeLabel: "导出范围",
       editablePptxRangeAll: "全部 {{count}} 页",
       editablePptxRangePages: "第 {{pages}} 页（共 {{count}} 页）",
@@ -126,7 +125,7 @@ const previewI18n = {
       uploadingTemplate: "正在上传模板...",
       resolution1KWarning: "1K分辨率警告",
       resolution1KWarningText: "当前使用 1K 分辨率 生成图片，可能导致渲染的文字乱码或模糊。",
-      resolution1KWarningHint: "建议在「项目设置 → 全局设置」中切换到 2K 或 4K 分辨率以获得更清晰的效果。",
+      resolution1KWarningHint: "当前平台默认生成分辨率为 1K，如需 2K 或 4K 更清晰的效果，请联系平台管理员在管理后台调整。",
       dontShowAgain: "不再提示", generateAnyway: "仍然生成",
       confirmRegenerateSelected: "将重新生成选中的 {{count}} 页（历史记录将会保存），确定继续吗？",
       confirmRegenerateAll: "将重新生成所有页面（历史记录将会保存），确定继续吗？",
@@ -154,7 +153,7 @@ const previewI18n = {
     }
   },
   en: {
-    home: { title: 'Banana Slides' },
+    home: { title: '理想学 · 教师备课' },
     nav: { home: 'Home', materialGenerate: 'Generate Material' },
     slidePreview: {
       pageGenerating: "This page is generating, please wait...", generationStarted: "Image generation started, please wait...",
@@ -215,7 +214,6 @@ const previewI18n = {
       videoNarrationGenerateMissing: "Auto-generate narration for slides that are missing it",
       videoUseElevenLabs: "Use ElevenLabs text-to-speech",
       videoElevenLabsNoKey: "No ElevenLabs API Key configured — voice synthesis will not work.",
-      videoElevenLabsGoSettings: "Go to Settings",
       videoEnableKenBurns: "Enable camera motion",
       videoKenBurnsTip: "Adds slow zoom or pan animation to each slide for a more dynamic video",
       videoIncludeNoImage: "Include pages without images (placeholder frames)",
@@ -233,7 +231,7 @@ const previewI18n = {
       editablePptxSimpleHelp: "About text-only editable mode",
       editablePptxIconTransparent: "Icon Transparent Background",
       editablePptxIconTransparentDesc: "Run images classified as icons through the local RMBG-2.0 model to produce transparent-background PNGs, avoiding background color clashes.",
-      editablePptxModelHint: "First use downloads a ~512MB model to ~/.cache/banana-slides/models/. CPU inference is memory-intensive; recommended: ≥16GB free memory.",
+      editablePptxModelHint: "First use initializes the local layout component. Please wait patiently.",
       editablePptxRangeLabel: "Export range",
       editablePptxRangeAll: "All {{count}} pages",
       editablePptxRangePages: "Pages {{pages}} ({{count}} total)",
@@ -271,7 +269,7 @@ const previewI18n = {
       uploadingTemplate: "Uploading template...",
       resolution1KWarning: "1K Resolution Warning",
       resolution1KWarningText: "Currently using 1K resolution for image generation, which may cause garbled or blurry text.",
-      resolution1KWarningHint: "It's recommended to switch to 2K or 4K resolution in \"Project Settings → Global Settings\" for clearer results.",
+      resolution1KWarningHint: "Current platform image resolution is 1K. Please contact the platform administrator to switch to 2K or 4K for clearer results.",
       dontShowAgain: "Don't show again", generateAnyway: "Generate Anyway",
       confirmRegenerateSelected: "Will regenerate {{count}} selected page(s) (history will be saved). Continue?",
       confirmRegenerateAll: "Will regenerate all pages (history will be saved). Continue?",
@@ -279,7 +277,7 @@ const previewI18n = {
       generationFailed: "Generation failed",
       qualityControl: "Quality Control",
       qualityControlDesc: "Review after generation; save only passing versions",
-      qualityControlTooltip: "When this is on, Banana Slides generates the image first but does not save it right away. It checks for unreadable text, strange text, rough-looking visuals, or a result that is far from your request. If something looks wrong, it tries again up to 3 times. Only a checked image is saved as a new version. If it still fails, you will be asked to adjust your description.",
+      qualityControlTooltip: "When enabled, generated slides are checked automatically for readability and accuracy before saving.",
       qualityControlOn: "On",
       qualityControlOff: "Off",
       qualityControlSaved: "Quality control setting saved",
@@ -327,8 +325,7 @@ import {
   Presentation,
   AlertTriangle,
 } from 'lucide-react';
-import logoUrl from '@/assets/logo.png';
-import { Button, Loading, Modal, Textarea, useToast, useConfirm, MaterialSelector, ProjectSettingsModal, ExportTasksPanel, TextStyleSelector } from '@/components/shared';
+import { Button, Loading, Modal, Textarea, useToast, useConfirm, MaterialSelector, ProjectSettingsModal, ExportTasksPanel, TextStyleSelector, BrandMark } from '@/components/shared';
 import { SwitchToSingleModeDialog } from '@/components/template/SwitchToSingleModeDialog';
 import { MaterialGeneratorModal } from '@/components/shared/MaterialGeneratorModal';
 import { TemplateSelector, getTemplateFile } from '@/components/shared/TemplateSelector';
@@ -342,7 +339,8 @@ import { PagePropertiesDrawer, clampWidth, readStoredDrawerWidth } from '@/compo
 import { useProjectStore } from '@/store/useProjectStore';
 import { useExportTasksStore, type ExportTaskType } from '@/store/useExportTasksStore';
 import { getImageUrl } from '@/api/client';
-import { getPageImageVersions, setCurrentImageVersion, updateProject, uploadTemplate, exportPPTX as apiExportPPTX, exportPDF as apiExportPDF, exportImages as apiExportImages, exportEditablePPTX as apiExportEditablePPTX, exportVideo as apiExportVideo, getSettings, getElevenLabsVoices, updateSettings } from '@/api/endpoints';
+import { getPageImageVersions, setCurrentImageVersion, updateProject, uploadTemplate, exportPPTX as apiExportPPTX, exportPDF as apiExportPDF, exportImages as apiExportImages, exportEditablePPTX as apiExportEditablePPTX, exportVideo as apiExportVideo } from '@/api/endpoints';
+import { getTeacherElevenLabsVoices, getTeacherRuntimeConfig, updateTeacherPreferences } from '@/api/platform';
 import type { ImageVersion, DescriptionContent, ExportExtractorMethod, ExportInpaintMethod, Page, NarrationConfig } from '@/types';
 import { normalizeErrorMessage } from '@/utils';
 
@@ -819,7 +817,7 @@ export const SlidePreview: React.FC = () => {
 
     const loadImageQualityControl = async () => {
       try {
-        const response = await getSettings();
+        const response = await getTeacherRuntimeConfig();
         if (!response.data || !isMounted) return;
         if (!hasTouchedImageQualityControlRef.current) {
           setImageQualityControlEnabled(Boolean(response.data.enable_image_quality_control));
@@ -846,10 +844,10 @@ export const SlidePreview: React.FC = () => {
     setImageQualityControlEnabled(nextValue);
     setIsSavingImageQualityControl(true);
     try {
-      const response = await updateSettings({ enable_image_quality_control: nextValue });
+      const response = await updateTeacherPreferences({ enable_image_quality_control: nextValue });
       if (response.data) {
         setImageQualityControlEnabled(Boolean(response.data.enable_image_quality_control));
-        sessionStorage.setItem('banana-settings', JSON.stringify(response.data));
+        sessionStorage.setItem('lxx-runtime-config', JSON.stringify(response.data));
       }
       show({ message: t('preview.qualityControlSaved'), type: 'success' });
     } catch (error: any) {
@@ -1006,7 +1004,7 @@ export const SlidePreview: React.FC = () => {
     }
 
     try {
-      const response = await getSettings();
+      const response = await getTeacherRuntimeConfig();
       const resolution = response.data?.image_resolution;
 
       // 如果是1K分辨率，显示警告对话框
@@ -1845,13 +1843,13 @@ export const SlidePreview: React.FC = () => {
 
     setIsPreparingVideoExport(true);
     try {
-      const res = await getSettings();
+      const res = await getTeacherRuntimeConfig();
       if (!showExportMenuRef.current) return;
       if (!res || res.success === false || !res.data) {
-        throw new Error('Settings response did not contain usable data');
+        throw new Error('Runtime config response did not contain usable data');
       }
 
-      const hasKey = (res.data.elevenlabs_api_key_length ?? 0) > 0;
+      const hasKey = Boolean(res.data.elevenlabs_enabled);
       setElevenLabsApiKeyConfigured(hasKey);
       setOutputLanguage((res.data.output_language as string | undefined) || 'zh');
       if (!hasKey) setElevenLabsEnabled(false);
@@ -1859,7 +1857,7 @@ export const SlidePreview: React.FC = () => {
       if (hasKey && elevenLabsEnabled && elevenLabsVoices.length === 0) {
         setElevenLabsVoicesLoading(true);
         try {
-          const voicesRes = await getElevenLabsVoices();
+          const voicesRes = await getTeacherElevenLabsVoices();
           if (!showExportMenuRef.current) return;
           const voices = voicesRes?.data?.voices ?? [];
           setElevenLabsVoices(voices);
@@ -2165,7 +2163,7 @@ export const SlidePreview: React.FC = () => {
               <span className="hidden sm:inline">{t('common.back')}</span>
             </Button>
             <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
-              <img src={logoUrl} alt="" className="w-6 h-6 md:w-8 md:h-8 object-contain flex-shrink-0" />
+              <BrandMark size={30} />
               <span className="text-base md:text-xl font-bold truncate">{t('home.title')}</span>
             </div>
             <span className="text-gray-400 hidden md:inline">|</span>
@@ -2668,10 +2666,10 @@ export const SlidePreview: React.FC = () => {
                         checked={elevenLabsEnabled}
                         onChange={async e => {
                           setElevenLabsEnabled(e.target.checked);
-                          if (e.target.checked && elevenLabsVoices.length === 0) {
+                          if (e.target.checked && elevenLabsApiKeyConfigured && elevenLabsVoices.length === 0) {
                             setElevenLabsVoicesLoading(true);
                             try {
-                              const res = await getElevenLabsVoices();
+                              const res = await getTeacherElevenLabsVoices();
                               const voices = res.data?.voices ?? [];
                               setElevenLabsVoices(voices);
                               if (voices.length > 0 && !elevenLabsVoiceId) {
@@ -2690,14 +2688,7 @@ export const SlidePreview: React.FC = () => {
                     </label>
                     {elevenLabsEnabled && !elevenLabsApiKeyConfigured && (
                       <div className="flex items-center gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
-                        <span>{t('preview.videoElevenLabsNoKey')}</span>
-                        <button
-                          type="button"
-                          onClick={() => { setShowVideoExportDialog(false); navigate('/settings', { state: { from: location.pathname } }); }}
-                          className="underline underline-offset-2 hover:text-amber-900 dark:hover:text-amber-300 shrink-0"
-                        >
-                          {t('preview.videoElevenLabsGoSettings')}
-                        </button>
+                        <span>平台管理员尚未开启高级语音引擎，当前请使用内置免费语音合成。</span>
                       </div>
                     )}
                   </div>

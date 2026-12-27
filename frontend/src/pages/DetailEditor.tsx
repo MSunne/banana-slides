@@ -1,7 +1,6 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, FileText, Sparkles, Download, Upload, ChevronDown, Settings2, X, Plus, HelpCircle, ImageIcon, Layers } from 'lucide-react';
-import logoUrl from '@/assets/logo.png';
 import { useT } from '@/hooks/useT';
 import { MarkdownTextarea, type MarkdownTextareaRef } from '@/components/shared/MarkdownTextarea';
 import PresetCapsules from '@/components/shared/PresetCapsules';
@@ -19,7 +18,7 @@ import { CSS } from '@dnd-kit/utilities';
 // 组件内翻译
 const detailI18n = {
   zh: {
-    home: { title: '蕉幻' },
+    home: { title: '理想学 · 教师备课' },
     detail: {
       title: "编辑页面描述", pageCount: "共 {{count}} 页", generateImages: "生成图片",
       generating: "生成中...", page: "第 {{num}} 页", titleLabel: "标题",
@@ -74,7 +73,7 @@ const detailI18n = {
     }
   },
   en: {
-    home: { title: 'Banana Slides' },
+    home: { title: '理想学 · 教师备课' },
     detail: {
       title: "Edit Descriptions", pageCount: "{{count}} pages", generateImages: "Generate Images",
       generating: "Generating...", page: "Page {{num}}", titleLabel: "Title",
@@ -130,10 +129,11 @@ const detailI18n = {
     }
   }
 };
-import { Button, Loading, useToast, useConfirm, AiRefineInput, FilePreviewModal, ReferenceFileList, MaterialSelector, ImportMarkdownModal } from '@/components/shared';
+import { Button, Loading, useToast, useConfirm, AiRefineInput, FilePreviewModal, ReferenceFileList, MaterialSelector, ImportMarkdownModal, BrandMark } from '@/components/shared';
 import { DescriptionCard } from '@/components/preview/DescriptionCard';
 import { useProjectStore } from '@/store/useProjectStore';
-import { refineDescriptions, getTaskStatus, addPages, updateProject, getSettings, updateSettings } from '@/api/endpoints';
+import { refineDescriptions, getTaskStatus, addPages, updateProject } from '@/api/endpoints';
+import { getTeacherRuntimeConfig, updateTeacherPreferences } from '@/api/platform';
 import { normalizeRenovationErrorMessage } from '@/utils';
 import { exportProjectToMarkdown, parseMarkdownPages } from '@/utils/projectUtils';
 
@@ -240,7 +240,7 @@ export const DetailEditor: React.FC = () => {
   // 可选字段池（localStorage 持久化，包含所有已知字段名）
   const [availableFields, setAvailableFields] = useState<string[]>(() => {
     try {
-      const stored = localStorage.getItem('banana-available-extra-fields');
+      const stored = localStorage.getItem('lxx-available-extra-fields');
       if (stored) {
         const parsed = JSON.parse(stored);
         // 缓存结构损坏时回落到默认值，否则后续 map/indexOf 会崩
@@ -257,16 +257,15 @@ export const DetailEditor: React.FC = () => {
   const fileMenuRef = useRef<HTMLDivElement>(null);
   const settingsSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
-  // Load settings from DB on mount
+  // Load teacher runtime config & personal preferences on mount
   useEffect(() => {
     (async () => {
       try {
-        const res = await getSettings();
+        const res = await getTeacherRuntimeConfig();
         const s = res.data;
         if (!s) return;
         setDetailLevel('default');
-        // detail level from sessionStorage (backwards compat, then from DB if we add it later)
-        const storedLevel = sessionStorage.getItem('banana-detail-level');
+        const storedLevel = sessionStorage.getItem('lxx-detail-level');
         if (storedLevel) setDetailLevel(storedLevel);
         setGenerationMode(s.description_generation_mode || 'streaming');
         const activeFields = s.description_extra_fields || DEFAULT_EXTRA_FIELDS;
@@ -275,26 +274,25 @@ export const DetailEditor: React.FC = () => {
         // 合并活跃字段到可选池
         setAvailableFields(prev => {
           const merged = [...new Set([...prev, ...activeFields])];
-          localStorage.setItem('banana-available-extra-fields', JSON.stringify(merged));
+          localStorage.setItem('lxx-available-extra-fields', JSON.stringify(merged));
           return merged;
         });
-        // Cache settings in sessionStorage for store to read
-        sessionStorage.setItem('banana-settings', JSON.stringify(s));
+        sessionStorage.setItem('lxx-runtime-config', JSON.stringify(s));
       } catch { /* ignore */ }
     })();
   }, []);
 
-  // Debounced save settings to DB
+  // Debounced save personal preferences (never mutates global admin settings)
   const saveSettingsDebounced = useCallback((updates: Record<string, unknown>) => {
     if (settingsSaveTimerRef.current) clearTimeout(settingsSaveTimerRef.current);
     settingsSaveTimerRef.current = setTimeout(async () => {
       try {
-        const res = await updateSettings(updates as any);
+        const res = await updateTeacherPreferences(updates as any);
         if (res.data) {
-          sessionStorage.setItem('banana-settings', JSON.stringify(res.data));
+          sessionStorage.setItem('lxx-runtime-config', JSON.stringify(res.data));
         }
       } catch (e) {
-        console.error('Failed to save settings:', e);
+        console.error('Failed to save teacher preferences:', e);
       }
     }, 800);
   }, []);
@@ -309,7 +307,7 @@ export const DetailEditor: React.FC = () => {
     if (oldIdx === -1 || newIdx === -1) return;
     const nextPool = arrayMove(availableFields, oldIdx, newIdx);
     setAvailableFields(nextPool);
-    localStorage.setItem('banana-available-extra-fields', JSON.stringify(nextPool));
+    localStorage.setItem('lxx-available-extra-fields', JSON.stringify(nextPool));
     // 激活字段按新池顺序重排
     const activeSet = new Set(extraFieldNames);
     const nextActive = nextPool.filter(f => activeSet.has(f));
@@ -646,7 +644,7 @@ export const DetailEditor: React.FC = () => {
               <span className="hidden sm:inline">{t('common.back')}</span>
             </Button>
             <div className="flex items-center gap-1.5 md:gap-2">
-              <img src={logoUrl} alt="" className="w-6 h-6 md:w-8 md:h-8 object-contain flex-shrink-0" />
+              <BrandMark size={30} />
               <span className="text-base md:text-xl font-bold">{t('home.title')}</span>
             </div>
             <span className="text-gray-400 hidden lg:inline">|</span>
@@ -850,7 +848,7 @@ export const DetailEditor: React.FC = () => {
                                 onRemove={() => {
                                   const nextPool = availableFields.filter(f => f !== name);
                                   setAvailableFields(nextPool);
-                                  localStorage.setItem('banana-available-extra-fields', JSON.stringify(nextPool));
+                                  localStorage.setItem('lxx-available-extra-fields', JSON.stringify(nextPool));
                                 }}
                               />
                             );
@@ -872,7 +870,7 @@ export const DetailEditor: React.FC = () => {
                             if (!availableFields.includes(trimmed) && availableFields.length < 10) {
                               const nextPool = [...availableFields, trimmed];
                               setAvailableFields(nextPool);
-                              localStorage.setItem('banana-available-extra-fields', JSON.stringify(nextPool));
+                              localStorage.setItem('lxx-available-extra-fields', JSON.stringify(nextPool));
                               // 新增字段默认勾选
                               const nextActive = [...extraFieldNames, trimmed];
                               setExtraFieldNames(nextActive);
@@ -891,7 +889,7 @@ export const DetailEditor: React.FC = () => {
                           if (trimmed && !availableFields.includes(trimmed) && availableFields.length < 10) {
                             const nextPool = [...availableFields, trimmed];
                             setAvailableFields(nextPool);
-                            localStorage.setItem('banana-available-extra-fields', JSON.stringify(nextPool));
+                            localStorage.setItem('lxx-available-extra-fields', JSON.stringify(nextPool));
                             const nextActive = [...extraFieldNames, trimmed];
                             setExtraFieldNames(nextActive);
                             saveSettingsDebounced({ description_extra_fields: nextActive });

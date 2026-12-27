@@ -15,11 +15,10 @@ import {
   PenLine,
   Wand2,
 } from 'lucide-react';
-import logoUrl from '@/assets/logo.png';
 import { useT } from '@/hooks/useT';
 import { cn } from '@/utils';
 import { getImageUrl } from '@/api/client';
-import { Button, IconButton, Loading, useToast, useConfirm } from '@/components/shared';
+import { Button, IconButton, Loading, useToast, useConfirm, BrandMark } from '@/components/shared';
 import { useProjectStore } from '@/store/useProjectStore';
 import { TemplatePickerModal } from '@/components/template/TemplatePickerModal';
 import { TemplateAnalysisEditor } from '@/components/template/TemplateAnalysisEditor';
@@ -29,7 +28,7 @@ import type { Task, TemplateAsset } from '@/types';
 
 const i18n = {
   zh: {
-    home: { title: '蕉幻' },
+    home: { title: '理想学 · 教师备课' },
     ts: {
       title: '模板配置',
       back: '返回',
@@ -95,7 +94,7 @@ const i18n = {
     },
   },
   en: {
-    home: { title: 'Banana Slides' },
+    home: { title: '理想学 · 教师备课' },
     ts: {
       title: 'Template Setup',
       back: 'Back',
@@ -526,7 +525,7 @@ export const TemplateSetupPage: React.FC = () => {
               <span className="hidden sm:inline">{t('ts.back')}</span>
             </Button>
             <div className="flex items-center gap-1.5 md:gap-2">
-              <img src={logoUrl} alt="" className="w-6 h-6 md:w-8 md:h-8 object-contain flex-shrink-0" />
+              <BrandMark size={30} />
               <span className="text-base md:text-xl font-bold">{t('home.title')}</span>
             </div>
             <span className="text-gray-400 hidden lg:inline">|</span>

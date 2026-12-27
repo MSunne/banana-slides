@@ -56,9 +56,9 @@ interface ServiceTestState {
   detail?: string;
 }
 
-const INFERERA_AFFILIATE_URL = 'https://api.inferera.com/?aff=17EC';
-const VOLCENGINE_AGENTPLANS_CN_URL = 'https://www.volcengine.com/activity/ai618?utm_campaign=hw&utm_content=hw&utm_medium=devrel_tool_web&utm_source=OWO&utm_term=banana-slides';
-const VOLCENGINE_AGENTPLANS_EN_URL = 'https://www.byteplus.com/en/product/modelark?utm_campaign=hw&utm_content=banana-slides&utm_medium=devrel_tool_web&utm_source=OWO&utm_term=banana-slides';
+const INFERERA_AFFILIATE_URL = '';
+const VOLCENGINE_AGENTPLANS_CN_URL = '';
+const VOLCENGINE_AGENTPLANS_EN_URL = '';
 
 // LazyLLM 支持的厂商列表
 const LAZYLLM_SOURCES = [
@@ -457,14 +457,6 @@ export const SettingsAbout: React.FC<{ t: SettingsTranslator }> = ({ t }) => {
             <div title={appVersion.detail} aria-label={`${t('settings.about.version')} ${appVersion.detail}`}>
               {t('settings.about.version')}: {appVersion.display}
             </div>
-            <a
-              href="https://github.com/Anionex/banana-slides"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-banana-700 dark:text-banana hover:underline"
-            >
-              {t('settings.about.source')}
-            </a>
             {updateInfo && (
               <div className={updateInfo.updateAvailable ? 'text-orange-600 dark:text-orange-400' : 'text-gray-600 dark:text-foreground-tertiary'}>
                 <div>{formatUpdateMessage(t, updateInfo)}</div>
@@ -684,7 +676,16 @@ export const Settings: React.FC = () => {
   useEffect(() => {
     if (settings) {
       try {
-        sessionStorage.setItem('banana-settings', JSON.stringify(settings));
+        sessionStorage.setItem('lxx-runtime-config', JSON.stringify({
+          output_language: settings.output_language,
+          image_resolution: settings.image_resolution,
+          image_aspect_ratio: settings.image_aspect_ratio,
+          elevenlabs_enabled: Boolean(settings.elevenlabs_enabled && (settings.elevenlabs_api_key_length ?? 0) > 0),
+          description_generation_mode: settings.description_generation_mode,
+          description_extra_fields: settings.description_extra_fields,
+          image_prompt_extra_fields: settings.image_prompt_extra_fields,
+          enable_image_quality_control: settings.enable_image_quality_control,
+        }));
       } catch (error) {
         console.warn('Failed to persist settings in sessionStorage:', error);
       }
@@ -1751,15 +1752,6 @@ export const Settings: React.FC = () => {
               <GlobalVendorKeyInput vendor={formData.ai_provider_format} formData={formData} setFormData={setFormData} settings={settings} t={t} />
             )}
           </div>
-
-          <SettingsApiGuidance
-            t={t} usesVolcengineCampaignPromo={usesVolcengineCampaignPromo}
-            providerFormat={formData.ai_provider_format} volcengineAgentPlansUrl={volcengineAgentPlansUrl}
-            volcengineLogoUrl={volcengineLogoUrl} isZh={isZh} activeVolcenginePromoKey={activeVolcenginePromoKey}
-            activeApiKeyHelpKey={activeApiKeyHelpKey} activeApiKeyTipKey={activeApiKeyTipKey}
-            activeApiKeyHelpUrl={activeApiKeyHelpUrl} copyToClipboard={copyToClipboard}
-            applyVolcengineRecommendedModels={applyVolcengineRecommendedModels}
-          />
         </div>
 
         {/* 模型配置区块 */}
@@ -1925,8 +1917,6 @@ export const Settings: React.FC = () => {
             {isSaving ? t('settings.actions.saving') : t('settings.actions.save')}
           </Button>
         </SettingsActions>
-
-        <SettingsAbout t={t} />
       </div>
     </>
   );

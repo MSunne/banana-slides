@@ -176,9 +176,9 @@ export function normalizeErrorMessage(
         ? 'Codex 登录已过期或未连接，请前往设置重新登录 OpenAI 账号后再试。'
         : 'Your Codex login has expired or is disconnected. Please reconnect your OpenAI account in Settings and try again.';
     }
-    return isZh ? '认证失败，请检查 API 密钥配置。' : 'Authentication failed. Please check API key settings.';
+    return isZh ? '平台服务鉴权异常，请稍后重试或联系管理员。' : 'Service authentication failed. Please contact the administrator.';
   } else if (message.includes('403') || message.includes('forbidden')) {
-    return isZh ? '访问被拒绝，请检查 API 权限配置。' : 'Access denied. Please check API permissions.';
+    return isZh ? '当前账号暂无此操作权限，请联系平台管理员。' : 'Access denied. Please contact the administrator.';
   } else if (message.includes('aspect_ratio') || message.includes('aspect ratio')) {
     return isZh
       ? '当前画面比例不被该模型支持，请在项目设置中尝试其他画面比例后重试。'
@@ -224,7 +224,7 @@ export function normalizeErrorMessage(
 export function normalizeRenovationErrorMessage(errorMessage: string | null | undefined): string {
   const rawMessage = typeof errorMessage === 'string' ? errorMessage : String(errorMessage || '');
   const message = rawMessage.toLowerCase();
-  const lang = localStorage.getItem('banana-slides-language') || navigator.language || 'zh';
+  const lang = localStorage.getItem('lxx-language') || 'zh';
   const isZh = lang.startsWith('zh');
   const normalized = normalizeErrorMessage(errorMessage, lang);
   const looksLikeMineruCredentialStage = message.includes('get upload url')

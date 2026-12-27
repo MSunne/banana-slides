@@ -589,12 +589,18 @@ class ExportService:
         # Create presentation
         prs = Presentation()
         
-        # Set author/date metadata for exported PPTX
+        # Set author/date metadata for exported PPTX (from SQL PlatformSettings)
         try:
+            brand_author = "理想学 · 教师备课"
+            try:
+                from models import PlatformSettings
+                brand_author = PlatformSettings.get_settings().brand_name or brand_author
+            except Exception:
+                pass
             core = prs.core_properties
             now = datetime.now(timezone.utc)
-            core.author = "banana-slides"
-            core.last_modified_by = "banana-slides"
+            core.author = brand_author
+            core.last_modified_by = brand_author
             core.created = now
             core.modified = now
             core.last_printed = None
@@ -703,12 +709,21 @@ class ExportService:
     def _add_pdf_metadata(pdf_bytes: bytes) -> bytes:
         """Add author metadata to PDF (including XMP for Windows compatibility)"""
         try:
+            brand_author = "理想学 · 教师备课"
+            try:
+                from models import PlatformSettings
+                brand_author = PlatformSettings.get_settings().brand_name or brand_author
+            except Exception:
+                pass
+            from xml.sax.saxutils import escape as xml_escape
+            safe_brand = xml_escape(brand_author)
+
             doc = fitz.open(stream=pdf_bytes, filetype="pdf")
 
             doc.set_metadata({
-                "author": "banana-slides",
-                "producer": "banana-slides",
-                "creator": "banana-slides"
+                "author": brand_author,
+                "producer": brand_author,
+                "creator": brand_author
             })
 
             now = datetime.now(timezone.utc)
@@ -721,13 +736,13 @@ class ExportService:
                 <x:xmpmeta xmlns:x="adobe:ns:meta/">
                   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
                     <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
-                      <dc:creator><rdf:Seq><rdf:li>banana-slides</rdf:li></rdf:Seq></dc:creator>
+                      <dc:creator><rdf:Seq><rdf:li>{safe_brand}</rdf:li></rdf:Seq></dc:creator>
                     </rdf:Description>
                     <rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
-                      <pdf:Producer>banana-slides</pdf:Producer>
+                      <pdf:Producer>{safe_brand}</pdf:Producer>
                     </rdf:Description>
                     <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/">
-                      <xmp:CreatorTool>banana-slides</xmp:CreatorTool>
+                      <xmp:CreatorTool>{safe_brand}</xmp:CreatorTool>
                       <xmp:CreateDate>{iso_time}</xmp:CreateDate>
                       <xmp:MetadataDate>{iso_time}</xmp:MetadataDate>
                     </rdf:Description>

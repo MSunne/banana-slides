@@ -5,6 +5,7 @@ import json
 from flask import Blueprint, request, current_app, send_file
 from models import db, Project, Material, Task
 from utils import success_response, error_response, not_found, bad_request
+from utils.auth import check_and_record_quota, get_current_admin, get_current_teacher, is_auth_enforced
 from services import FileService
 from services.ai_service_manager import get_ai_service
 from services.task_manager import task_manager, generate_material_image_task, process_material_image_task
@@ -168,8 +169,13 @@ def _generate_image_caption(filepath: str) -> str:
 
 
 def _build_material_query(filter_project_id: str):
-    """Build common material query with project validation."""
+    """Build common material query with project validation and teacher tenant isolation."""
     query = Material.query
+    teacher = get_current_teacher()
+    if teacher:
+        query = query.filter(Material.teacher_id == teacher.id)
+    elif is_auth_enforced() and not get_current_admin():
+        query = query.filter(Material.id == '__none__')
 
     if filter_project_id == 'all':
         return query, None
@@ -177,7 +183,7 @@ def _build_material_query(filter_project_id: str):
         return query.filter(Material.project_id.is_(None)), None
 
     project = Project.query.get(filter_project_id)
-    if not project:
+    if not project or (teacher and project.teacher_id != teacher.id):
         return None, not_found('Project')
 
     return query.filter(Material.project_id == filter_project_id), None
@@ -246,7 +252,8 @@ def _resolve_target_project_id(raw_project_id: Optional[str], allow_none: bool =
 
     if raw_project_id:
         project = Project.query.get(raw_project_id)
-        if not project:
+        teacher = get_current_teacher()
+        if not project or (teacher and project.teacher_id != teacher.id):
             return None, not_found('Project')
 
     return raw_project_id, None
@@ -281,7 +288,9 @@ def _save_material_file(file, target_project_id: Optional[str]):
     else:
         image_url = f"/files/materials/{unique_filename}"
 
+    teacher = get_current_teacher()
     material = Material(
+        teacher_id=teacher.id if teacher else None,
         project_id=target_project_id,
         filename=unique_filename,
         relative_path=relative_path,
@@ -471,6 +480,12 @@ def generate_material_image(project_id):
             db.session.add(task)
             db.session.commit()
 
+            ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=None if task_project_id == 'global' else task_project_id)
+            if not ok:
+                return error_response('QUOTA_EXCEEDED', quota_err, 429)
+
+            teacher = get_current_teacher()
+
             # Get app instance for background task
             app = current_app._get_current_object()
 
@@ -487,7 +502,8 @@ def generate_material_image(project_id):
                 aspect_ratio or (project.image_aspect_ratio if project else None) or current_app.config.get('DEFAULT_ASPECT_RATIO', '16:9'),
                 current_app.config['DEFAULT_RESOLUTION'],
                 temp_dir_str,
-                app
+                app,
+                teacher.id if teacher else None,
             )
 
             # Return task_id immediately (不再清理temp_dir，由后台任务清理)
@@ -618,6 +634,11 @@ def process_material_image(project_id):
             db.session.add(task)
             db.session.commit()
 
+            ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=None if task_project_id == 'global' else task_project_id)
+            if not ok:
+                return error_response('QUOTA_EXCEEDED', quota_err, 429)
+
+            teacher = get_current_teacher()
             app = current_app._get_current_object()
             task_manager.submit_task(
                 task.id,
@@ -635,7 +656,8 @@ def process_material_image(project_id):
                 selection,
                 apply_mode,
                 temp_dir_str,
-                app
+                app,
+                teacher.id if teacher else None,
             )
 
             return success_response({
@@ -740,7 +762,8 @@ def delete_material(material_id):
     """
     try:
         material = Material.query.get(material_id)
-        if not material:
+        teacher = get_current_teacher()
+        if not material or (teacher and material.teacher_id != teacher.id):
             return not_found('Material')
 
         file_service = FileService(current_app.config['UPLOAD_FOLDER'])
@@ -789,17 +812,21 @@ def associate_materials_to_project():
         if not material_urls or not isinstance(material_urls, list):
             return bad_request("material_urls must be a non-empty array")
 
-        # Validate project exists
+        # Validate project exists and belongs to current teacher
         project = Project.query.get(project_id)
-        if not project:
+        teacher = get_current_teacher()
+        if not project or (teacher and project.teacher_id != teacher.id):
             return not_found('Project')
 
         # Find materials by URLs and update their project_id
         updated_ids = []
-        materials_to_update = Material.query.filter(
+        mat_q = Material.query.filter(
             Material.url.in_(material_urls),
             Material.project_id.is_(None)
-        ).all()
+        )
+        if teacher:
+            mat_q = mat_q.filter(Material.teacher_id == teacher.id)
+        materials_to_update = mat_q.all()
         for material in materials_to_update:
             material.project_id = project_id
             updated_ids.append(material.id)
@@ -829,7 +856,11 @@ def download_materials_zip():
     if len(ids) > MAX_BATCH:
         return bad_request(f"Too many materials requested (max {MAX_BATCH})")
 
-    rows = Material.query.filter(Material.id.in_(ids)).all()
+    rows_q = Material.query.filter(Material.id.in_(ids))
+    teacher = get_current_teacher()
+    if teacher:
+        rows_q = rows_q.filter(Material.teacher_id == teacher.id)
+    rows = rows_q.all()
     if not rows:
         return not_found('Materials')
 
@@ -861,7 +892,8 @@ def download_materials_zip():
 def get_material_caption(material_id):
     """Get or generate caption for an existing material"""
     material = Material.query.get(material_id)
-    if not material:
+    teacher = get_current_teacher()
+    if not material or (teacher and material.teacher_id != teacher.id):
         return not_found('Material')
 
     # Return existing caption if available (None=not yet generated, ''=failed)
@@ -888,7 +920,11 @@ def get_material_by_url():
     if not url:
         return bad_request('url parameter is required')
 
-    material = Material.query.filter_by(url=url).first()
+    mat_q = Material.query.filter_by(url=url)
+    teacher = get_current_teacher()
+    if teacher:
+        mat_q = mat_q.filter(Material.teacher_id == teacher.id)
+    material = mat_q.first()
     if not material:
         return not_found('Material')
 

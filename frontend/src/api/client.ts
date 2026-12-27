@@ -90,9 +90,10 @@ export function triggerDownload(relativeOrAbsoluteUrl: string, filename?: string
   }
 }
 
-// 创建 axios 实例
+// 创建 axios 实例（携带同域 HttpOnly Session Cookie）
 export const apiClient = axios.create({
-  timeout: 300000, // 5分钟超时（AI生成可能很慢）
+  timeout: 300000, // 5分钟超时（课件生成可能耗时较长）
+  withCredentials: true,
 });
 
 // 请求拦截器
@@ -104,13 +105,7 @@ apiClient.interceptors.request.use(
       config.baseURL = getBaseURL();
     }
 
-    // Attach access code header for backend enforcement
-    const accessCode = localStorage.getItem('banana-access-code');
-    if (accessCode && config.headers) {
-      config.headers['X-Access-Code'] = accessCode;
-    }
-
-    // 让后端按界面语言返回用户可见的错误文案（如后台任务被中断/卡住）
+    // 让后端按界面语言返回用户可见的错误文案
     if (config.headers && !config.headers['Accept-Language']) {
       config.headers['Accept-Language'] = i18n.language || 'zh';
     }
@@ -140,15 +135,27 @@ apiClient.interceptors.response.use(
     return response;
   },
   (error) => {
-    // 统一错误处理
     if (error.response) {
-      // 服务器返回错误状态码
-      console.error('API Error:', error.response.data);
+      const code = error.response.data?.error?.code;
+      const status = error.response.status;
+      if (
+        status === 401 ||
+        code === 'TEACHER_PENDING_APPROVAL' ||
+        code === 'TEACHER_REJECTED' ||
+        code === 'TEACHER_DISABLED'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('lxx:auth-event', { detail: { status, code, url: error.config?.url || '' } })
+        );
+      }
+      const reqUrl = String(error.config?.url || '');
+      const isExpectedAuthProbe = status === 401 && (reqUrl.includes('/api/auth/me') || reqUrl.includes('/api/admin/auth/me'));
+      if (!isExpectedAuthProbe) {
+        console.error('API Error:', error.response.data);
+      }
     } else if (error.request) {
-      // 请求已发送但没有收到响应
       console.error('Network Error:', error.request);
     } else {
-      // 其他错误
       console.error('Error:', error.message);
     }
     return Promise.reject(error);

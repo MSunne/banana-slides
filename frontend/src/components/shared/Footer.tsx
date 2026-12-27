@@ -1,53 +1,43 @@
 import React from 'react';
-import { BookOpen, Github } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
-
-const GITHUB_REPO = 'Anionex/banana-slides';
-const GITHUB_URL = `https://github.com/${GITHUB_REPO}`;
-const DOCS_URL = 'https://docs.bananaslides.online';
+import { Link } from 'react-router-dom';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export const Footer: React.FC = () => {
   const currentYear = new Date().getFullYear();
-  const { i18n } = useTranslation();
-  const docsLabel = i18n.language?.startsWith('zh') ? '文档' : 'Docs';
+  const bootstrap = useAuthStore((s) => s.bootstrap);
+  const copyright = bootstrap?.footer_copyright || '理想学 · 教师免费备课平台';
+  const icp = bootstrap?.icp_number || '';
+  const contact = bootstrap?.contact_info || '';
 
   return (
-    <footer className="relative w-full py-6 px-4 mt-auto">
-      <div className="max-w-5xl mx-auto">
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-6 text-sm text-gray-500 dark:text-foreground-tertiary">
-          {/* Copyright */}
-          <div className="flex items-center gap-1.5">
-            <span>© {currentYear}</span>
-            <span className="font-medium bg-gradient-to-r from-banana-600 to-orange-500 bg-clip-text text-transparent">
-              蕉幻 Banana Slides
-            </span>
+    <footer className="relative w-full py-7 px-4 mt-auto border-t border-border-secondary/80">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-foreground-tertiary">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+            <span>© {currentYear} {copyright}</span>
+            {icp && (
+              <>
+                <span className="text-border-hover">·</span>
+                <span>{icp}</span>
+              </>
+            )}
+            {contact && (
+              <>
+                <span className="text-border-hover">·</span>
+                <span>{contact}</span>
+              </>
+            )}
           </div>
 
-          {/* Divider - 仅在大屏显示 */}
-          <span className="hidden sm:inline text-gray-300 dark:text-border-primary">·</span>
-
-          {/* GitHub Link */}
-          <a
-            href={GITHUB_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5"
-          >
-            <Github size={16} />
-            <span>GitHub</span>
-          </a>
-
-          <span className="hidden sm:inline text-gray-300 dark:text-border-primary">·</span>
-
-          <a
-            href={DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5"
-          >
-            <BookOpen size={16} />
-            <span>{docsLabel}</span>
-          </a>
+          <div className="flex items-center gap-4">
+            <Link to="/legal/terms" className="hover:text-brand-600 transition-colors">
+              用户服务协议
+            </Link>
+            <span className="text-border-hover">·</span>
+            <Link to="/legal/privacy" className="hover:text-brand-600 transition-colors">
+              个人信息与隐私保护政策
+            </Link>
+          </div>
         </div>
       </div>
     </footer>

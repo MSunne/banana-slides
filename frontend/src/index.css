@@ -3,78 +3,89 @@
 @tailwind utilities;
 
 :root {
-  /* 主色 - 黄色系 */
-  --banana-yellow: #FFD700;
-  --banana-yellow-light: #FFE44D;
-  --banana-yellow-dark: #FFC700;
-  --banana-yellow-pale: #FFF9E6;
+  /* 理想学 Warm Editorial EdTech 品牌主色 */
+  --brand-primary: #E46525;
+  --brand-primary-light: #F28133;
+  --brand-primary-dark: #CC5217;
+  --brand-pale: #FDF3E7;
+  --brand-border: #E8C6A8;
+  --brand-ink: #A94C1A;
 
-  /* 中性色 - 黑白灰 */
-  --black: #1A1A1A;
-  --black-80: #4A4A4A;
-  --black-60: #757575;
-  --black-10: #F5F5F5;
+  /* 兼容既有 CSS 变量名 */
+  --banana-yellow: var(--brand-primary);
+  --banana-yellow-light: var(--brand-primary-light);
+  --banana-yellow-dark: var(--brand-primary-dark);
+  --banana-yellow-pale: var(--brand-pale);
+
+  /* 中性色 */
+  --black: #1E1B18;
+  --black-80: #5C554E;
+  --black-60: #8C8279;
+  --black-10: #FAF6F0;
   --white: #FFFFFF;
 
   /* 功能色 */
-  --success: #52C41A;
-  --warning: #FAAD14;
-  --error: #FF4D4F;
-  --info: #1890FF;
+  --success: #1F9D61;
+  --warning: #D97706;
+  --error: #DC2626;
+  --info: #2563EB;
 
   /* 过渡 */
   --transition-fast: 150ms ease-in-out;
-  --transition-base: 250ms ease-in-out;
-  --transition-slow: 350ms ease-in-out;
+  --transition-base: 240ms ease-in-out;
+  --transition-slow: 340ms ease-in-out;
 
-  /* 背景色 */
-  --bg-primary: #FFFFFF;
-  --bg-secondary: #F5F5F5;
-  --bg-tertiary: #FAFAFA;
+  /* 暖象牙纸白与暖沙表面 */
+  --bg-primary: #FFFDF9;
+  --bg-secondary: #FAF6F0;
+  --bg-tertiary: #F5EFE6;
   --bg-elevated: #FFFFFF;
-  --bg-hover: #F5F5F5;
+  --bg-hover: #F7EFE5;
 
-  /* 文字色 */
-  --text-primary: #1A1A1A;
-  --text-secondary: #4A4A4A;
-  --text-tertiary: #757575;
+  /* 温润深炭黑与暖灰褐文字 */
+  --text-primary: #1E1B18;
+  --text-secondary: #5C554E;
+  --text-tertiary: #8C8279;
 
-  /* 边框色 */
-  --border-primary: #E5E5E5;
-  --border-secondary: #F0F0F0;
-  --border-hover: #D4D4D4;
+  /* 暖米色细描边 */
+  --border-primary: #EDE5DA;
+  --border-secondary: #F3ECE2;
+  --border-hover: #DFCEB9;
 }
 
 .dark {
-  /* 主色 - 黄色系（深色模式下稍微调亮） */
-  --banana-yellow: #F5A623;
-  --banana-yellow-light: #FFD700;
-  --banana-yellow-dark: #E6930E;
-  --banana-yellow-pale: #2A2520;
+  /* 深色模式：温润暗棕炭灰 + 柔暖橙 */
+  --brand-primary: #F08242;
+  --brand-primary-light: #F79A5E;
+  --brand-primary-dark: #D96929;
+  --brand-pale: #2D2119;
+  --brand-border: #5C3D28;
+  --brand-ink: #F8B687;
 
-  /* 中性色 - 深色模式 */
-  --black: #F5F5F5;
-  --black-80: #D4D4D4;
-  --black-60: #8E8E8E;
-  --black-10: #1E1E24;
-  --white: #13131A;
+  --banana-yellow: var(--brand-primary);
+  --banana-yellow-light: var(--brand-primary-light);
+  --banana-yellow-dark: var(--brand-primary-dark);
+  --banana-yellow-pale: var(--brand-pale);
 
-  /* 背景色 */
-  --bg-primary: #13131A;
-  --bg-secondary: #1E1E24;
-  --bg-tertiary: #17171E;
-  --bg-elevated: #252530;
-  --bg-hover: #2E2E38;
+  --black: #F5EFE8;
+  --black-80: #C8BEB4;
+  --black-60: #91867C;
+  --black-10: #211D1A;
+  --white: #171412;
 
-  /* 文字色 */
-  --text-primary: #FFFFFF;
-  --text-secondary: #B0B0B0;
-  --text-tertiary: #6E6E6E;
+  --bg-primary: #171412;
+  --bg-secondary: #211D1A;
+  --bg-tertiary: #1B1815;
+  --bg-elevated: #28231F;
+  --bg-hover: #302A25;
 
-  /* 边框色 */
-  --border-primary: #2E2E38;
-  --border-secondary: #252530;
-  --border-hover: #3E3E48;
+  --text-primary: #F7F2EC;
+  --text-secondary: #C2B8AE;
+  --text-tertiary: #8D8379;
+
+  --border-primary: #342E29;
+  --border-secondary: #292420;
+  --border-hover: #4B4139;
 }
 
 * {
@@ -84,14 +95,14 @@
 }
 
 body {
-  font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* 移动端优化 */
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   background-color: var(--bg-primary);
   color: var(--text-primary);
+  line-height: 1.6;
   transition: background-color 0.2s ease-in-out, color 0.2s ease-in-out;
 }
 
@@ -99,23 +110,23 @@ body {
   min-height: 100vh;
 }
 
-/* 自定义滚动条 */
+/* 温润暖色自定义滚动条 */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--bg-secondary);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--banana-yellow);
-  border-radius: 4px;
+  background: rgba(217, 95, 34, 0.28);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--banana-yellow-dark);
+  background: rgba(217, 95, 34, 0.52);
 }
 
 /* 描述卡片极轻滚动条 */
@@ -126,36 +137,32 @@ body {
   background: transparent;
 }
 .desc-card-scroll::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(92, 85, 78, 0.16);
   border-radius: 3px;
 }
 .desc-card-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.2);
+  background: rgba(92, 85, 78, 0.3);
 }
 .dark .desc-card-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.14);
 }
 .dark .desc-card-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.24);
 }
 
-/* 移动端触摸优化 */
 .touch-manipulation {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
-/* 移动端按钮优化 - 仅针对主要交互按钮 */
 @media (max-width: 640px) {
   .btn-touch-target,
   button:not(.no-min-touch-target):not([class*="w-"]):not([class*="h-"]),
   a:not(.no-min-touch-target):not([class*="w-"]):not([class*="h-"]) {
-    min-height: 44px; /* iOS推荐的最小触摸目标 */
-    min-width: 44px;
+    min-height: 40px;
   }
 }
 
-/* 渐变文本动画 */
 @keyframes gradient {
   0%, 100% {
     background-position: 0% 50%;
@@ -165,11 +172,10 @@ body {
   }
 }
 
-/* 小菜单/浮层的材质化进场：从触发点缩放淡入，而不是硬闪出来 */
 @keyframes popIn {
   from {
     opacity: 0;
-    transform: scale(0.92) translateY(4px);
+    transform: scale(0.94) translateY(4px);
   }
   to {
     opacity: 1;
@@ -177,8 +183,21 @@ body {
   }
 }
 
-/* Markdown 内容样式 - 仅保留基础容器样式，具体样式由 Markdown.tsx 组件内的 Tailwind 类处理 */
 .markdown-content {
-  line-height: 1.6;
+  line-height: 1.75;
 }
 
+/* 理想学专属：柔和暖杏纸张背景光晕 */
+.editorial-hero-bg {
+  background-color: var(--bg-primary);
+  background-image:
+    radial-gradient(62rem 36rem at 88% -8%, rgba(253, 224, 192, 0.52), transparent 62%),
+    radial-gradient(46rem 28rem at 6% 18%, rgba(253, 240, 223, 0.65), transparent 65%);
+}
+
+.dark .editorial-hero-bg {
+  background-color: var(--bg-primary);
+  background-image:
+    radial-gradient(56rem 34rem at 88% -10%, rgba(228, 101, 37, 0.11), transparent 60%),
+    radial-gradient(42rem 28rem at 8% 20%, rgba(242, 129, 51, 0.06), transparent 62%);
+}

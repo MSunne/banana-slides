@@ -8,22 +8,38 @@ export default {
   theme: {
     extend: {
       colors: {
-        // 品牌色 - 使用 CSS 变量
-        'banana': {
-          DEFAULT: 'var(--banana-yellow)',
-          light: 'var(--banana-yellow-light)',
-          dark: 'var(--banana-yellow-dark)',
-          pale: 'var(--banana-yellow-pale)',
-          // 保留静态色用于渐变等特殊场景
-          50: '#FFF9E6',
-          100: '#FFE44D',
-          200: '#FFD93D',
-          300: '#FFD21F',
-          400: '#FFCA00',
-          500: '#FFD700',
-          600: '#FFC700',
+        // 理想学暖橙人文教育主品牌色板
+        'brand': {
+          DEFAULT: 'var(--brand-primary)',
+          light: 'var(--brand-primary-light)',
+          dark: 'var(--brand-primary-dark)',
+          pale: 'var(--brand-pale)',
+          border: 'var(--brand-border)',
+          ink: 'var(--brand-ink)',
+          50: '#FDF3E7',
+          100: '#FCE5CC',
+          200: '#F8CE9F',
+          300: '#F4AE6B',
+          400: '#F28133',
+          500: '#E46525',
+          600: '#D95F22',
+          700: '#B84B18',
         },
-        // 背景色 - 语义化 token
+        // 兼容映射既有编辑器组件中的语义引用，自动统一为理想学暖橙体系
+        'banana': {
+          DEFAULT: 'var(--brand-primary)',
+          light: 'var(--brand-primary-light)',
+          dark: 'var(--brand-primary-dark)',
+          pale: 'var(--brand-pale)',
+          50: '#FDF3E7',
+          100: '#FCE5CC',
+          200: '#F8CE9F',
+          300: '#F4AE6B',
+          400: '#F28133',
+          500: '#E46525',
+          600: '#D95F22',
+        },
+        // 暖象牙纸白与暖沙表面体系
         'background': {
           primary: 'var(--bg-primary)',
           secondary: 'var(--bg-secondary)',
@@ -31,14 +47,14 @@ export default {
           elevated: 'var(--bg-elevated)',
           hover: 'var(--bg-hover)',
         },
-        // 文字色 - 语义化 token
+        // 温润深炭黑与暖灰褐文字体系
         'foreground': {
           DEFAULT: 'var(--text-primary)',
           primary: 'var(--text-primary)',
           secondary: 'var(--text-secondary)',
           tertiary: 'var(--text-tertiary)',
         },
-        // 边框色 - 语义化 token
+        // 暖米细边框体系
         'border': {
           DEFAULT: 'var(--border-primary)',
           primary: 'var(--border-primary)',
@@ -52,17 +68,19 @@ export default {
         'info': 'var(--info)',
       },
       borderRadius: {
-        'card': '12px',
-        'panel': '16px',
+        'card': '18px',
+        'panel': '22px',
       },
       boxShadow: {
-        'yellow': '0 4px 12px rgba(255, 215, 0, 0.3)',
-        'sm': '0 1px 2px rgba(0,0,0,0.05)',
-        'md': '0 4px 6px rgba(0,0,0,0.07)',
-        'lg': '0 10px 15px rgba(0,0,0,0.1)',
-        'xl': '0 20px 25px rgba(0,0,0,0.15)',
-        '2xl': '0 25px 50px -12px rgba(0, 0, 0, 0.15)',
-        '3xl': '0 35px 60px -12px rgba(0, 0, 0, 0.2)',
+        'brand': '0 10px 26px -6px rgba(228, 101, 37, 0.34)',
+        'yellow': '0 10px 26px -6px rgba(228, 101, 37, 0.30)',
+        'warm': '0 6px 24px -8px rgba(45, 28, 16, 0.08)',
+        'warm-lg': '0 18px 42px -16px rgba(45, 28, 16, 0.14)',
+        'sm': '0 1px 2px rgba(30,27,24,0.04)',
+        'md': '0 4px 14px rgba(30,27,24,0.06)',
+        'lg': '0 10px 26px rgba(30,27,24,0.08)',
+        'xl': '0 20px 36px rgba(30,27,24,0.11)',
+        '2xl': '0 25px 50px -12px rgba(30, 27, 24, 0.14)',
       },
       animation: {
         'pulse': 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
@@ -72,21 +90,21 @@ export default {
         'float': 'float 6s ease-in-out infinite',
         'float-slow': 'float 8s ease-in-out infinite',
         'float-delayed': 'float 7s ease-in-out infinite 1s',
-        'fade-in-up': 'fadeInUp 0.8s ease-out forwards',
-        'fade-in': 'fadeIn 1s ease-out forwards',
-        'slide-in-up': 'slideInUp 0.35s ease-out both',
+        'fade-in-up': 'fadeInUp 0.65s ease-out forwards',
+        'fade-in': 'fadeIn 0.8s ease-out forwards',
+        'slide-in-up': 'slideInUp 0.3s ease-out both',
       },
       keyframes: {
         slideInUp: {
-          '0%': { opacity: '0', transform: 'translateY(16px)' },
+          '0%': { opacity: '0', transform: 'translateY(14px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
         float: {
           '0%, 100%': { transform: 'translateY(0)' },
-          '50%': { transform: 'translateY(-20px)' },
+          '50%': { transform: 'translateY(-14px)' },
         },
         fadeInUp: {
-          '0%': { opacity: '0', transform: 'translateY(20px)' },
+          '0%': { opacity: '0', transform: 'translateY(16px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
         fadeIn: {

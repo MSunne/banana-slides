@@ -68,7 +68,10 @@ def import_reference_markdown_images_to_materials(
             relative_path = target_path.relative_to(upload_root).as_posix()
             clean_alt = re.sub(r"<[^>]*>", "", alt_text.strip())
             clean_caption = clean_alt[:500] or None
+            from models import Project
+            owner_project = db.session.get(Project, project_id) if project_id else None
             material = Material(
+                teacher_id=owner_project.teacher_id if owner_project else None,
                 project_id=project_id,
                 filename=deterministic_name,
                 relative_path=relative_path,

@@ -14,6 +14,7 @@ from flask import Blueprint, request, current_app
 from PIL import Image
 from models import db, Settings, Task
 from utils import success_response, error_response, bad_request
+from utils.auth import require_admin
 from config import Config, PROJECT_ROOT
 from services.ai_service import AIService
 from services.file_parser_service import FileParserService
@@ -197,6 +198,7 @@ def temporary_settings_override(settings_override: dict):
 
 
 @settings_bp.route("/", methods=["GET"], strict_slashes=False)
+@require_admin
 def get_settings():
     """
     GET /api/settings - Get application settings
@@ -214,22 +216,14 @@ def get_settings():
 
 
 @settings_bp.route("/check-update", methods=["GET"], strict_slashes=False)
+@require_admin
 def check_update():
-    """
-    GET /api/settings/check-update - Check Docker Hub for a newer image.
-    """
-    try:
-        return success_response(check_for_update())
-    except Exception as e:
-        logger.error(f"Error checking for updates: {str(e)}")
-        return error_response(
-            "CHECK_UPDATE_ERROR",
-            f"Failed to check updates: {str(e)}",
-            502,
-        )
+    """Upstream update check disabled for standalone teacher platform."""
+    return success_response({"has_update": False, "status": "disabled"})
 
 
 @settings_bp.route("/", methods=["PUT"], strict_slashes=False)
+@require_admin
 def update_settings():
     """
     PUT /api/settings - Update application settings
@@ -456,6 +450,7 @@ def update_settings():
 
 
 @settings_bp.route("/reset", methods=["POST"], strict_slashes=False)
+@require_admin
 def reset_settings():
     """
     POST /api/settings/reset - Reset settings to default values
@@ -521,12 +516,13 @@ def reset_settings():
         )
 
 
-@settings_bp.route("/elevenlabs-voices", methods=["GET"], strict_slashes=False)
-def get_elevenlabs_voices():
-    """GET /api/settings/elevenlabs-voices - 用存储的 API Key 拉取可用声音列表"""
+def build_elevenlabs_voices_response(require_enabled: bool = False):
+    """Fetch available ElevenLabs voices using the stored API key without exposing credentials."""
     from models import Settings
     db.session.expire_all()
     settings = Settings.get_settings()
+    if require_enabled and not settings.elevenlabs_enabled:
+        return error_response("ELEVENLABS_DISABLED", "平台管理员尚未开启 ElevenLabs 语音引擎", 400)
     api_key = settings.elevenlabs_api_key
     if not api_key:
         return error_response("ELEVENLABS_KEY_MISSING", "ElevenLabs API Key 未配置", 400)
@@ -579,7 +575,15 @@ def get_elevenlabs_voices():
         return error_response("ELEVENLABS_VOICES_ERROR", f"获取 ElevenLabs 声音列表失败: {e}", 500)
 
 
+@settings_bp.route("/elevenlabs-voices", methods=["GET"], strict_slashes=False)
+@require_admin
+def get_elevenlabs_voices():
+    """GET /api/settings/elevenlabs-voices - 用存储的 API Key 拉取可用声音列表"""
+    return build_elevenlabs_voices_response(require_enabled=False)
+
+
 @settings_bp.route("/active-config", methods=["GET"], strict_slashes=False)
+@require_admin
 def get_active_config():
     """
     GET /api/settings/active-config - Return current app.config values for AI settings.
@@ -596,6 +600,7 @@ def get_active_config():
 
 
 @settings_bp.route("/verify", methods=["POST"], strict_slashes=False)
+@require_admin
 def verify_api_key():
     """
     POST /api/settings/verify - 验证模型配置是否可用
@@ -859,6 +864,9 @@ def _sync_settings_to_config(settings: Settings):
             logger.warning("AI configuration changed - AIService cache cleared. New providers will be created on next request.")
         except Exception as e:
             logger.error(f"Failed to clear AI service cache: {e}")
+
+    from services.runtime_settings_sync import mark_settings_synced
+    mark_settings_synced(getattr(settings, "updated_at", None))
 
 
 def _get_test_image_path() -> Path:
@@ -1224,6 +1232,7 @@ def _run_test_async(task_id: str, test_name: str, test_settings: dict, app):
 
 
 @settings_bp.route("/tests/<test_name>", methods=["POST"], strict_slashes=False)
+@require_admin
 def run_settings_test(test_name: str):
     """
     POST /api/settings/tests/<test_name> - 启动异步服务测试
@@ -1336,6 +1345,7 @@ def run_settings_test(test_name: str):
 
 
 @settings_bp.route("/tests/<task_id>/status", methods=["GET"], strict_slashes=False)
+@require_admin
 def get_test_status(task_id: str):
     """
     GET /api/settings/tests/<task_id>/status - 查询测试任务状态

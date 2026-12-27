@@ -15,6 +15,7 @@ import threading
 
 from models import db, ReferenceFile, Project
 from utils.response import success_response, error_response, bad_request, not_found
+from utils.auth import get_current_admin, get_current_teacher, is_auth_enforced
 from services.file_parser_service import FileParserService
 from services.material_import_service import import_reference_markdown_images_to_materials
 
@@ -214,8 +215,10 @@ def upload_reference_file():
         file.save(str(file_path))
         file_size = os.path.getsize(file_path)
         
+        teacher = get_current_teacher()
         # Create database record
         reference_file = ReferenceFile(
+            teacher_id=teacher.id if teacher else None,
             project_id=project_id,
             filename=original_filename,
             file_path=str(file_path.relative_to(upload_folder)),
@@ -249,7 +252,8 @@ def get_reference_file(file_id):
     """
     try:
         reference_file = ReferenceFile.query.get(file_id)
-        if not reference_file:
+        teacher = get_current_teacher()
+        if not reference_file or (teacher and reference_file.teacher_id != teacher.id):
             return not_found('Reference file')
         
         # 单个文件查询时包含内容和失败计数（会在 to_dict 中根据状态判断是否计算）
@@ -270,7 +274,8 @@ def delete_reference_file(file_id):
     """
     try:
         reference_file = ReferenceFile.query.get(file_id)
-        if not reference_file:
+        teacher = get_current_teacher()
+        if not reference_file or (teacher and reference_file.teacher_id != teacher.id):
             return not_found('Reference file')
         
         # Delete file from disk
@@ -310,19 +315,26 @@ def list_project_reference_files(project_id):
         List of reference files
     """
     try:
+        teacher = get_current_teacher()
+        base_q = ReferenceFile.query
+        if teacher:
+            base_q = base_q.filter(ReferenceFile.teacher_id == teacher.id)
+        elif is_auth_enforced() and not get_current_admin():
+            base_q = base_q.filter(ReferenceFile.id == '__none__')
+
         # Special case: 'all' means list all files
         if project_id == 'all':
-            reference_files = ReferenceFile.query.all()
+            reference_files = base_q.all()
         # Special case: 'global' or 'none' means list global files (not associated with any project)
         elif project_id in ['global', 'none']:
-            reference_files = ReferenceFile.query.filter_by(project_id=None).all()
+            reference_files = base_q.filter_by(project_id=None).all()
         else:
-            # Verify project exists
+            # Verify project exists and belongs to current teacher
             project = Project.query.get(project_id)
-            if not project:
+            if not project or (teacher and project.teacher_id != teacher.id):
                 return not_found('Project')
             
-            reference_files = ReferenceFile.query.filter_by(project_id=project_id).all()
+            reference_files = base_q.filter_by(project_id=project_id).all()
         
         # 列表查询时不包含 markdown_content 和失败计数，加快响应速度
         return success_response({
@@ -344,7 +356,8 @@ def trigger_file_parse(file_id):
     """
     try:
         reference_file = ReferenceFile.query.get(file_id)
-        if not reference_file:
+        teacher = get_current_teacher()
+        if not reference_file or (teacher and reference_file.teacher_id != teacher.id):
             return not_found('Reference file')
         
         # 如果正在解析，直接返回
@@ -405,7 +418,8 @@ def associate_file_to_project(file_id):
     """
     try:
         reference_file = ReferenceFile.query.get(file_id)
-        if not reference_file:
+        teacher = get_current_teacher()
+        if not reference_file or (teacher and reference_file.teacher_id != teacher.id):
             return not_found('Reference file')
         
         data = request.get_json() or {}
@@ -414,9 +428,9 @@ def associate_file_to_project(file_id):
         if not project_id:
             return bad_request("project_id is required")
         
-        # Verify project exists
+        # Verify project exists and belongs to teacher
         project = Project.query.get(project_id)
-        if not project:
+        if not project or (teacher and project.teacher_id != teacher.id):
             return not_found('Project')
         
         # Persist the association first, then refresh parsing state to close the
@@ -468,7 +482,8 @@ def dissociate_file_from_project(file_id):
     """
     try:
         reference_file = ReferenceFile.query.get(file_id)
-        if not reference_file:
+        teacher = get_current_teacher()
+        if not reference_file or (teacher and reference_file.teacher_id != teacher.id):
             return not_found('Reference file')
         
         # Remove project association

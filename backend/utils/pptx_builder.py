@@ -161,12 +161,18 @@ class PPTXBuilder:
 
     @staticmethod
     def _set_core_properties(prs: Presentation) -> None:
-        """Set author/date metadata for exported PPTX."""
+        """Set author/date metadata for exported PPTX from SQL PlatformSettings."""
         try:
+            brand_author = "理想学 · 教师备课"
+            try:
+                from models import PlatformSettings
+                brand_author = PlatformSettings.get_settings().brand_name or brand_author
+            except Exception:
+                pass
             core = prs.core_properties
             now = datetime.now(timezone.utc)
-            core.author = "banana-slides"
-            core.last_modified_by = "banana-slides"
+            core.author = brand_author
+            core.last_modified_by = brand_author
             core.created = now
             core.modified = now
             core.last_printed = None

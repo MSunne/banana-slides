@@ -1299,7 +1299,8 @@ def generate_material_image_task(task_id: str, project_id: str, prompt: str,
                                  additional_ref_images: List[str] = None,
                                  aspect_ratio: str = "16:9",
                                  resolution: str = "2K",
-                                 temp_dir: str = None, app=None):
+                                 temp_dir: str = None, app=None,
+                                 teacher_id: Optional[str] = None):
     """
     Background task for generating a material image
     复用核心的generate_image逻辑，但保存到Material表而不是Page表
@@ -1356,7 +1357,12 @@ def generate_material_image_task(task_id: str, project_id: str, prompt: str,
             image_url = file_service.get_file_url(actual_project_id, 'materials', filename)
             
             # Save material info to database
+            resolved_teacher_id = teacher_id
+            if not resolved_teacher_id and actual_project_id:
+                owner_proj = db.session.get(Project, actual_project_id)
+                resolved_teacher_id = owner_proj.teacher_id if owner_proj else None
             material = Material(
+                teacher_id=resolved_teacher_id,
                 project_id=actual_project_id,
                 filename=filename,
                 relative_path=relative_path,
@@ -1415,6 +1421,7 @@ def process_material_image_task(
     apply_mode: str = "overlay_selection",
     temp_dir: str = None,
     app=None,
+    teacher_id: Optional[str] = None,
 ):
     """Unified material processing task for generate/edit/region-edit workflows."""
     if app is None:
@@ -1519,7 +1526,12 @@ def process_material_image_task(
             filename = relative.name
             image_url = file_service.get_file_url(actual_project_id, 'materials', filename)
 
+            resolved_teacher_id = teacher_id
+            if not resolved_teacher_id and actual_project_id:
+                owner_proj = db.session.get(Project, actual_project_id)
+                resolved_teacher_id = owner_proj.teacher_id if owner_proj else None
             material = Material(
+                teacher_id=resolved_teacher_id,
                 project_id=actual_project_id,
                 filename=filename,
                 relative_path=relative_path,

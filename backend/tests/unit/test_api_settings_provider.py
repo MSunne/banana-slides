@@ -86,6 +86,7 @@ def _build_sync_settings(**overrides):
 def test_update_settings_accepts_lazyllm_provider():
     """`lazyllm` should be accepted as a valid provider format."""
     app = Flask(__name__)
+    app.config['TESTING'] = True
 
     settings = _build_settings()
     with app.app_context():
@@ -104,6 +105,7 @@ def test_update_settings_accepts_lazyllm_provider():
 def test_update_settings_accepts_volcengine_provider():
     """`volcengine` should be accepted as a valid provider format."""
     app = Flask(__name__)
+    app.config['TESTING'] = True
 
     settings = _build_settings()
     with app.app_context():
@@ -520,6 +522,7 @@ def test_verify_uses_configured_text_model():
     """Verify endpoint should use configured text model, not a hardcoded gemini model."""
     app = Flask(__name__)
     app.config.update(
+        TESTING=True,
         TEXT_MODEL='gemini-3-flash-preview',
         AI_PROVIDER_FORMAT='lazyllm',
     )

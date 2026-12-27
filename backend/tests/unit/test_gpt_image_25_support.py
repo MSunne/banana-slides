@@ -449,6 +449,7 @@ def test_update_settings_stores_explicit_auto_quality():
     from models import Settings
 
     app = Flask(__name__)
+    app.config['TESTING'] = True
     settings = Settings()
 
     with app.test_request_context('/api/settings/', method='PUT', json={'image_quality': 'auto'}):

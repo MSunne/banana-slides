@@ -3,20 +3,18 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
-import { Sparkles, FileText, FileEdit, ImagePlus, Paperclip, Palette, Lightbulb, Search, Settings, FolderOpen, HelpCircle, Sun, Moon, Globe, Monitor, ChevronDown, Upload, RefreshCw, FilePlus, ArrowRight, X } from 'lucide-react';
-import { Button, Card, useToast, MaterialGeneratorModal, MaterialCenterModal, MaterialSelector, ReferenceFileList, ReferenceFileSelector, FilePreviewModal, HelpModal, Footer, GithubRepoCard, TextStyleSelector } from '@/components/shared';
+import { Sparkles, FileText, FileEdit, Paperclip, Palette, Lightbulb, HelpCircle, ChevronDown, Upload, RefreshCw, FilePlus, ArrowRight, X, BookOpen } from 'lucide-react';
+import { Button, Card, useToast, MaterialGeneratorModal, MaterialCenterModal, MaterialSelector, ReferenceFileList, ReferenceFileSelector, FilePreviewModal, HelpModal, Footer, TextStyleSelector, AppHeader } from '@/components/shared';
 import { MarkdownTextarea, type MarkdownTextareaRef } from '@/components/shared/MarkdownTextarea';
 import { TemplateSelector, getTemplateFile } from '@/components/shared/TemplateSelector';
 import { listUserTemplates, type UserTemplate, uploadReferenceFile, type ReferenceFile, associateFileToProject, triggerFileParse, associateMaterialsToProject, createPptRenovationProject } from '@/api/endpoints';
 import { useProjectStore } from '@/store/useProjectStore';
+import { useAuthStore } from '@/store/useAuthStore';
 import { devLog } from '@/utils/logger';
-import { useTheme } from '@/hooks/useTheme';
 import { useImagePaste, buildMaterialsMarkdown } from '@/hooks/useImagePaste';
 import type { Material } from '@/types';
 import { useT } from '@/hooks/useT';
-import logoUrl from '@/assets/logo.png';
 import { ASPECT_RATIO_OPTIONS } from '@/config/aspectRatio';
-import { isDesktop } from '@/utils';
 
 type CreationType = 'idea' | 'outline' | 'description' | 'ppt_renovation';
 
@@ -35,76 +33,76 @@ const homeI18n = {
       theme: { label: '主题模式', light: '浅色', dark: '深色', system: '跟随系统' }
     },
     home: {
-      title: '蕉幻',
-      subtitle: 'Vibe your slides like vibe coding',
-      tagline: '基于 nano banana pro 的原生 AI PPT 生成器',
+      title: '理想学 · 教师备课',
+      subtitle: '把时间还给课堂，让每一节好课更从容',
+      tagline: '专为一线教师免费开放的备课课件工作台',
       features: {
-        oneClick: '一句话生成 PPT',
-        naturalEdit: '自然语言修改',
-        regionEdit: '指定区域编辑',
-        export: '一键导出 PPTX/PDF',
+        oneClick: '教案直出课件',
+        naturalEdit: '顺着节奏微调',
+        regionEdit: '局部精准修改',
+        export: '导出 PPTX / PDF / 微课',
       },
       tabs: {
-        idea: '一句话生成',
-        outline: '从大纲生成',
-        description: '从描述生成',
-        ppt_renovation: 'PPT 翻新',
+        idea: '按课题备课',
+        outline: '按教案生成',
+        description: '按逐页脚本',
+        ppt_renovation: '旧课件翻新',
       },
       tabDescriptions: {
-        idea: '输入你的想法，AI 将为你生成完整的 PPT',
-        outline: '已有大纲？直接粘贴，AI 将自动切分为结构化大纲',
-        description: '已有完整描述？AI 将自动解析并直接生成图片，跳过大纲步骤',
-        ppt_renovation: '上传已有的 PDF/PPTX 文件，AI 将解析内容并重新生成翻新后的PPT',
+        idea: '输入课题名称、授课年级与教学目标，梳理结构完整的课堂课件',
+        outline: '粘贴已写好的备课提纲或导入讲义，自动切分为清晰的分页大纲',
+        description: '已有明确的分页教学设计？直接解析并生成课堂版面，跳过大纲环节',
+        ppt_renovation: '导入往年 PDF / PPTX 课件，保留教学重点并统一清爽的课堂视觉',
       },
       placeholders: {
-        idea: '例如：生成一份关于 AI 发展史的演讲 PPT',
-        outline: '粘贴你的 PPT 大纲...',
-        description: '粘贴你的完整页面描述...',
+        idea: '例如：高中物理必修一《牛顿第二定律》新授课，含生活情境引入、控制变量实验探究、典型例题拆解与课堂练习（共 12 页）',
+        outline: '粘贴您的教案大纲或课程提纲...',
+        description: '粘贴您整理好的逐页课件脚本...',
       },
       examples: {
-        outline: '格式示例：\n\n第一页：AI 的起源\n- 1956年达特茅斯会议\n- 早期研究者的愿景\n\n第二页：机器学习的发展\n- 从规则驱动到数据驱动\n- 经典算法介绍\n\n第三页：未来展望\n- 趋势与挑战\n\n支持标题+要点的形式，也可以只写标题。AI 会自动切分为结构化大纲。',
-        description: '格式示例：\n\n第一页：AI 的起源\n介绍人工智能概念的诞生，从1956年达特茅斯会议讲起。页面采用左文右图布局，左侧展示时间线，右侧配一张复古风格的计算机插画。\n\n第二页：机器学习的发展\n讲解从规则驱动到数据驱动的转变。使用深蓝色背景，中央放置算法对比图表，底部列出关键里程碑。\n\n每页可包含内容描述、排版布局、视觉风格等，用空行分隔各页。',
+        outline: '格式示例：\n\n第一页：情境引入——生活中的加速度\n- 高铁起步与百米冲刺对比\n- 提出核心问题：加速度由什么决定\n\n第二页：实验探究（控制变量法）\n- 保持质量不变，研究 a 与 F 的关系\n- 保持合外力不变，研究 a 与 m 的关系\n\n第三页：定律表述与典型例题\n- 公式理解与单位换算\n- 易错点辨析与随堂小测\n\n支持标题+要点，也可只写每页标题，系统会自动整理为结构化分页大纲。',
+        description: '格式示例：\n\n第一页：牛顿第二定律——课程导入\n以高铁出站加速与小轿车起步的对比切入，引导高一学生思考质量与受力对加速度的影响。版面清爽留白，左文右图。\n\n第二页：控制变量实验装置与数据表\n展示小车打点计时器实验示意图，右侧给出 a-F 与 a-1/m 坐标图对比，突出正比关系结论。\n\n用空行分隔各页即可。',
       },
       template: {
-        title: '选择风格模板',
-        useTextStyle: '使用文字描述风格',
-        multiMode: '每页独立模板',
-        multiModeHint: '每页可使用不同模板，创建后在模板配置页逐页指定',
+        title: '选择板书与版式风格',
+        useTextStyle: '用文字描述板书风格',
+        multiMode: '每页独立版式',
+        multiModeHint: '不同环节（导入/例题/小结）可使用不同模板，创建后逐页指定',
       },
       actions: {
-        selectFile: '选择参考文件',
-        parsing: '解析中...',
-        createProject: '创建新项目',
-        startBlank: '或从空白项目开始',
-        startBlankHint: '不生成大纲，自己添加或导入页面',
+        selectFile: '上传教案/讲义参考文件',
+        parsing: '讲义解析中...',
+        createProject: '开始制作课件',
+        startBlank: '或从空白课件开始',
+        startBlankHint: '不自动生成大纲，直接手动添加或导入页面',
       },
       renovation: {
-        uploadHint: '点击或拖拽上传 PDF / PPTX 文件',
-        formatHint: '支持 .pdf, .pptx, .ppt 格式（推荐上传 PDF）',
-        keepLayout: '保留原始排版布局',
+        uploadHint: '点击或拖拽上传往年 PDF / PPTX 课件',
+        formatHint: '支持 .pdf, .pptx, .ppt 格式（推荐优先上传 PDF，还原更稳）',
+        keepLayout: '尽量保留原课件排版结构',
         onlyPdfPptx: '仅支持 PDF 和 PPTX 文件',
-        uploadFile: '请先上传 PDF 或 PPTX 文件',
+        uploadFile: '请先上传 PDF 或 PPTX 课件文件',
       },
       messages: {
-        enterContent: '请输入内容',
-        filesParsing: '还有 {{count}} 个参考文件正在解析中，请等待解析完成',
-        projectCreateFailed: '项目创建失败',
-        multiModeSwitchFailed: '切换到每页独立模板失败，请在项目内重试',
-        uploadingImage: '正在上传图片并识别内容...',
-        imageUploadSuccess: '图片上传成功！已插入到光标位置',
+        enterContent: '请先输入备课课题或教案内容',
+        filesParsing: '还有 {{count}} 份参考讲义正在解析中，请稍候片刻',
+        projectCreateFailed: '课件创建失败，请稍后重试',
+        multiModeSwitchFailed: '切换每页独立版式失败，请在进入课件后重试',
+        uploadingImage: '正在上传教学插图并识别图意...',
+        imageUploadSuccess: '图片已插入光标位置',
         imageUploadFailed: '图片上传失败',
-        fileUploadSuccess: '文件上传成功',
-        fileUploadFailed: '文件上传失败',
-        fileTooLarge: '文件过大：{{size}}MB，最大支持 200MB',
-        fileUploadInProgress: '正在上传文件，请等待当前上传完成后再试',
-        unsupportedFileType: '不支持的文件类型: {{type}}',
-        loadTemplateFailed: '加载模板失败，请重新选择或上传模板',
-        pptTip: '建议先在本地将 PPTX 转为 PDF 后再上传，可获得更好的兼容性和更快的处理速度',
-        filesAdded: '已添加 {{count}} 个参考文件',
+        fileUploadSuccess: '参考讲义上传成功',
+        fileUploadFailed: '参考讲义上传失败',
+        fileTooLarge: '文件过大：{{size}}MB，单文件最大支持 200MB',
+        fileUploadInProgress: '正在上传文件，请等待当前上传完成',
+        unsupportedFileType: '暂不支持的文件类型: {{type}}',
+        loadTemplateFailed: '加载模板失败，请重新选择或上传',
+        pptTip: '建议优先将 PPTX 另存为 PDF 后上传，排版还原更精准、处理更快',
+        filesAdded: '已关联 {{count}} 份参考讲义',
         imageRemoved: '已移除图片',
-        serviceTestTip: '建议先到设置页底部进行服务测试，避免后续功能异常',
-        verifying: '正在验证 API 配置...',
-        verifyFailed: '请在设置页配置正确的 API Key，并在页面底部点击「服务测试」验证',
+        serviceTestTip: '如遇生成异常，请联系平台管理员检查服务状态',
+        verifying: '正在检查服务状态...',
+        verifyFailed: '平台服务暂时繁忙，请稍后再试或联系管理员',
       },
     },
   },
@@ -118,9 +116,9 @@ const homeI18n = {
       theme: { label: 'Theme', light: 'Light', dark: 'Dark', system: 'System' }
     },
     home: {
-      title: 'Banana Slides',
-      subtitle: 'Vibe your slides like vibe coding',
-      tagline: 'AI-native PPT generator powered by nano banana pro',
+      title: '理想学 · 教师备课',
+      subtitle: '把时间还给课堂，让每一节好课更从容',
+      tagline: '专为一线教师免费开放的备课课件工作台',
       features: {
         oneClick: 'One-click PPT generation',
         naturalEdit: 'Natural language editing',
@@ -193,11 +191,30 @@ const homeI18n = {
   },
 };
 
+const LESSON_QUICK_PROMPTS = [
+  {
+    label: '高中物理新授课',
+    text: '高中物理必修一《牛顿第二定律》新授课（45分钟，约12页）：包含生活情境引入、控制变量法实验探究过程、a-F与a-1/m图像分析、定律公式与矢量性理解、2道梯度例题拆解、常见易错辨析与课堂小结。',
+  },
+  {
+    label: '初中数学专题复习',
+    text: '九年级数学《二次函数图像性质与实际最值应用》专题复习课（约10页）：系统梳理开口方向、对称轴、顶点坐标与增减性，归纳利润与面积两类典型最值题解题步骤，附分层变式巩固题与反思清单。',
+  },
+  {
+    label: '教研公开课 / 说课',
+    text: '《核心素养导向下的单元整体教学设计》教研说课课件（约10页）：涵盖课标解读、学情起点诊断、单元知识脉络图、课时教学目标拆解、课堂探究任务设计、板书结构与教学评价反思。',
+  },
+  {
+    label: '期中家长会 / 班会',
+    text: '初二年级期中阶段复盘与家校共育交流会（约10页）：语气真诚温和，聚焦班级整体学风亮点、学科分化关键期的学习习惯培养、家校协同陪伴建议与下半学期目标规划，不唯分数论。',
+  },
+];
+
 export const Home: React.FC = () => {
   const navigate = useNavigate();
   const { i18n } = useTranslation();
   const t = useT(homeI18n);
-  const { theme, isDark, setTheme } = useTheme();
+  const { teacher, bootstrap } = useAuthStore();
   const { initializeProject, isGlobalLoading, switchTemplateMode } = useProjectStore();
   const { show, ToastContainer } = useToast();
 
@@ -220,7 +237,6 @@ export const Home: React.FC = () => {
   const [isMaterialModalOpen, setIsMaterialModalOpen] = useState(false);
   const [isMaterialCenterOpen, setIsMaterialCenterOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
-  const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(null);
   const [userTemplates, setUserTemplates] = useState<UserTemplate[]>([]);
   const [referenceFiles, setReferenceFiles] = useState<ReferenceFile[]>([]);
@@ -236,7 +252,6 @@ export const Home: React.FC = () => {
   const [keepLayout, setKeepLayout] = useState(false);
   const renovationFileInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const themeMenuRef = useRef<HTMLDivElement>(null);
 
   // 持久化草稿到 sessionStorage，确保跳转设置页后返回时内容不丢失
   useEffect(() => {
@@ -270,17 +285,7 @@ export const Home: React.FC = () => {
   }, []);
 
   // 首次访问自动弹出帮助模态框
-  useEffect(() => {
-    const hasSeenHelp = localStorage.getItem('hasSeenHelpModal');
-    if (!hasSeenHelp) {
-      // 延迟500ms打开，让页面先渲染完成
-      const timer = setTimeout(() => {
-        setIsHelpModalOpen(true);
-        localStorage.setItem('hasSeenHelpModal', 'true');
-      }, 500);
-      return () => clearTimeout(timer);
-    }
-  }, []);
+  // 教师已免去 API 配置步骤，不再在首次进入首页时强制弹出指南打断备课，可随时点击顶栏「?」查看
 
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
@@ -773,251 +778,94 @@ export const Home: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-yellow-50 via-orange-50/30 to-pink-50/50 dark:from-background-primary dark:via-background-primary dark:to-background-primary relative overflow-hidden">
-      {/* 背景装饰元素 - 仅在亮色模式显示 */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none dark:hidden">
-        <div className="absolute -top-40 -right-40 w-80 h-80 bg-banana-500/10 rounded-full blur-3xl animate-pulse"></div>
-        <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-orange-400/10 rounded-full blur-3xl animate-pulse" style={{ animationDelay: '1s' }}></div>
-        <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-72 h-72 bg-yellow-400/5 rounded-full blur-3xl"></div>
-      </div>
-
-      {/* 导航栏 — web only */}
-      {!isDesktop && (
-      <nav className="relative z-50 h-16 md:h-18 bg-white/40 dark:bg-background-primary backdrop-blur-2xl dark:backdrop-blur-none dark:border-b dark:border-border-primary">
-
-        <div className="max-w-7xl mx-auto px-4 md:px-6 h-full flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center">
-              <img
-                src={logoUrl}
-                alt="蕉幻 Banana Slides Logo"
-                className="h-10 md:h-12 w-auto rounded-lg object-contain"
-              />
-            </div>
-            <span className="text-xl md:text-2xl font-bold bg-gradient-to-r from-banana-600 via-orange-500 to-pink-500 bg-clip-text text-transparent">
-              蕉幻
-            </span>
-          </div>
-          <div className="flex items-center gap-2 md:gap-3">
-            {/* 桌面端：带文字的素材生成按钮 */}
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<ImagePlus size={16} className="md:w-[18px] md:h-[18px]" />}
-              onClick={handleOpenMaterialModal}
-              className="hidden sm:inline-flex hover:bg-banana-100/60 hover:shadow-sm hover:scale-105 transition-all duration-200 font-medium"
-            >
-              <span className="hidden md:inline">{t('nav.materialGenerate')}</span>
-            </Button>
-            {/* 手机端：仅图标的素材生成按钮 */}
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<ImagePlus size={16} />}
-              onClick={handleOpenMaterialModal}
-              className="sm:hidden hover:bg-banana-100/60 hover:shadow-sm hover:scale-105 transition-all duration-200"
-              title={t('nav.materialGenerate')}
-            />
-            {/* 桌面端：带文字的素材中心按钮 */}
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<FolderOpen size={16} className="md:w-[18px] md:h-[18px]" />}
-              onClick={() => setIsMaterialCenterOpen(true)}
-              className="hidden sm:inline-flex hover:bg-banana-100/60 hover:shadow-sm hover:scale-105 transition-all duration-200 font-medium"
-            >
-              <span className="hidden md:inline">{t('nav.materialCenter')}</span>
-            </Button>
-            {/* 手机端：仅图标的素材中心按钮 */}
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<FolderOpen size={16} />}
-              onClick={() => setIsMaterialCenterOpen(true)}
-              className="sm:hidden hover:bg-banana-100/60 hover:shadow-sm hover:scale-105 transition-all duration-200"
-              title={t('nav.materialCenter')}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => navigate('/history')}
-              className="text-xs md:text-sm hover:bg-banana-100/60 hover:shadow-sm hover:scale-105 transition-all duration-200 font-medium"
-            >
-              <span className="hidden sm:inline">{t('nav.history')}</span>
-              <span className="sm:hidden">{t('nav.history')}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<Settings size={16} className="md:w-[18px] md:h-[18px]" />}
-              onClick={() => navigate('/settings')}
-              className="text-xs md:text-sm hover:bg-banana-100/60 hover:shadow-sm hover:scale-105 transition-all duration-200 font-medium"
-            >
-              <span className="hidden md:inline">{t('nav.settings')}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setIsHelpModalOpen(true)}
-              className="hidden md:inline-flex hover:bg-banana-50/50"
-            >
-              {t('nav.help')}
-            </Button>
-            {/* 移动端帮助按钮 */}
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<HelpCircle size={16} />}
-              onClick={() => setIsHelpModalOpen(true)}
-              className="md:hidden hover:bg-banana-100/60 hover:shadow-sm hover:scale-105 transition-all duration-200"
-              title={t('nav.help')}
-            />
-            {/* 分隔线 */}
-            <div className="h-5 w-px bg-gray-300 dark:bg-border-primary mx-1" />
-            {/* 语言切换按钮 */}
-            <button
-              onClick={() => i18n.changeLanguage(i18n.language?.startsWith('zh') ? 'en' : 'zh')}
-              className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-gray-600 dark:text-foreground-tertiary hover:text-gray-900 dark:hover:text-gray-100 hover:bg-banana-100/60 dark:hover:bg-background-hover rounded-md transition-all"
-              title={t('settings.language.label')}
-            >
-              <Globe size={14} />
-              <span>{i18n.language?.startsWith('zh') ? 'EN' : '中'}</span>
-            </button>
-            {/* 主题切换按钮 */}
-            <div className="relative" ref={themeMenuRef}>
-              <button
-                onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
-                className="flex items-center gap-1 p-1.5 text-gray-600 dark:text-foreground-tertiary hover:text-gray-900 dark:hover:text-gray-100 hover:bg-banana-100/60 dark:hover:bg-background-hover rounded-md transition-all"
-                title={t('settings.theme.label')}
-              >
-                {theme === 'system' ? <Monitor size={16} /> : isDark ? <Moon size={16} /> : <Sun size={16} />}
-                <ChevronDown size={12} className={`transition-transform ${isThemeMenuOpen ? 'rotate-180' : ''}`} />
-              </button>
-              {/* 主题下拉菜单 */}
-              {isThemeMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setIsThemeMenuOpen(false)} />
-                  <div className="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-background-secondary border border-gray-200 dark:border-border-primary rounded-lg shadow-lg dark:shadow-none py-1 min-w-[120px]">
-                    <button
-                      onClick={() => { setTheme('light'); setIsThemeMenuOpen(false); }}
-                      className={`w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-background-hover transition-colors ${theme === 'light' ? 'text-banana' : 'text-gray-700 dark:text-foreground-secondary'}`}
-                    >
-                      <Sun size={14} />
-                      <span>{t('settings.theme.light')}</span>
-                    </button>
-                    <button
-                      onClick={() => { setTheme('dark'); setIsThemeMenuOpen(false); }}
-                      className={`w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-background-hover transition-colors ${theme === 'dark' ? 'text-banana' : 'text-gray-700 dark:text-foreground-secondary'}`}
-                    >
-                      <Moon size={14} />
-                      <span>{t('settings.theme.dark')}</span>
-                    </button>
-                    <button
-                      onClick={() => { setTheme('system'); setIsThemeMenuOpen(false); }}
-                      className={`w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-background-hover transition-colors ${theme === 'system' ? 'text-banana' : 'text-gray-700 dark:text-foreground-secondary'}`}
-                    >
-                      <Monitor size={14} />
-                      <span>{t('settings.theme.system')}</span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-            {/* 分隔线 */}
-            <div className="h-5 w-px bg-gray-300 dark:bg-border-primary mx-1" />
-            {/* GitHub 仓库卡片 */}
-            <GithubRepoCard />
-            {/* 分隔线 */}
-          </div>
-        </div>
-      </nav>
-      )}
+    <div className="min-h-screen editorial-hero-bg flex flex-col">
+      <AppHeader
+        onOpenMaterialGenerate={handleOpenMaterialModal}
+        onOpenMaterialCenter={() => setIsMaterialCenterOpen(true)}
+        onOpenHelp={() => setIsHelpModalOpen(true)}
+      />
 
       {/* 主内容 */}
-      <main className="relative max-w-5xl mx-auto px-3 md:px-4 py-8 md:py-12">
-        {/* Hero 标题区 */}
-        <div className="text-center mb-10 md:mb-16 space-y-4 md:space-y-6">
-          <div className="inline-flex items-center gap-2 px-4 py-2 bg-white/60 dark:bg-background-secondary backdrop-blur-sm rounded-full shadow-sm dark:shadow-none mb-4">
-            <span className="text-2xl animate-pulse"><Sparkles size={20} className="text-orange-500 dark:text-banana" /></span>
-            <span className="text-sm font-medium text-gray-700 dark:text-foreground-secondary">{t('home.tagline')}</span>
+      <main className="relative flex-1 w-full max-w-5xl mx-auto px-4 md:px-6 py-8 md:py-12">
+        {/* 教师工作台 Hero 问候区（克制、温润、无 AI 味） */}
+        <div className="text-center mb-8 md:mb-10 space-y-3">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-brand-pale border border-brand-border text-brand-ink text-xs font-medium">
+            <BookOpen size={13} />
+            <span>
+              {teacher?.school
+                ? `${teacher.school}${teacher.subject ? ` · ${teacher.subject}` : ''}`
+                : bootstrap?.brand_tagline || t('home.tagline')}
+            </span>
           </div>
 
-          <h1 className="text-4xl md:text-6xl lg:text-7xl font-extrabold leading-tight">
-            <span className="bg-gradient-to-r from-yellow-600 via-orange-500 to-pink-500 dark:from-banana-dark dark:via-banana dark:to-banana-light bg-clip-text text-transparent dark:italic" style={{
-              backgroundSize: '200% auto',
-              animation: 'gradient 3s ease infinite',
-            }}>
-              {i18n.language?.startsWith('zh') ? `${t('home.title')} · Banana Slides` : 'Banana Slides'}
-            </span>
+          <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight text-foreground-primary leading-tight">
+            {teacher?.name ? `${teacher.name}老师，` : ''}今天准备<span className="text-brand-600">哪一节课</span>？
           </h1>
 
-          <p className="text-lg md:text-xl text-gray-600 dark:text-foreground-secondary max-w-2xl mx-auto font-light">
-            {t('home.subtitle')}
+          <p className="text-sm md:text-base text-foreground-secondary max-w-2xl mx-auto">
+            {bootstrap?.brand_subtitle || t('home.subtitle')} — 输入课题、粘贴教案或导入往年课件，省去排版内耗，从容走上讲台。
           </p>
-
-          {/* 特性标签 */}
-          <div className="flex flex-wrap items-center justify-center gap-2 md:gap-3 pt-4">
-            {[
-              { icon: <Sparkles size={14} className="text-yellow-600 dark:text-banana" />, label: t('home.features.oneClick') },
-              { icon: <FileEdit size={14} className="text-blue-500 dark:text-blue-400" />, label: t('home.features.naturalEdit') },
-              { icon: <Search size={14} className="text-orange-500 dark:text-orange-400" />, label: t('home.features.regionEdit') },
-
-              { icon: <Paperclip size={14} className="text-green-600 dark:text-green-400" />, label: t('home.features.export') },
-            ].map((feature, idx) => (
-              <span
-                key={idx}
-                className="inline-flex items-center gap-1 px-3 py-1.5 bg-white/70 dark:bg-background-secondary backdrop-blur-sm rounded-full text-xs md:text-sm text-gray-700 dark:text-foreground-secondary border border-gray-200/50 dark:border-border-primary shadow-sm dark:shadow-none hover:shadow-md dark:hover:border-border-hover transition-all hover:scale-105 cursor-default"
-              >
-                {feature.icon}
-                {feature.label}
-              </span>
-            ))}
-          </div>
         </div>
 
-        {/* 创建卡片 */}
-        <Card className="p-4 md:p-10 bg-white/90 dark:bg-background-secondary backdrop-blur-xl dark:backdrop-blur-none shadow-2xl dark:shadow-none border-0 dark:border dark:border-border-primary hover:shadow-3xl dark:hover:shadow-none transition-all duration-300 dark:rounded-2xl">
-          {/* 选项卡 */}
-          <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 mb-6 md:mb-8">
+        {/* 课件创作主卡片 */}
+        <Card className="p-5 md:p-8 bg-background-elevated border border-border-primary shadow-warm-lg rounded-[24px]">
+          {/* 四个备课起步入口 */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mb-6">
             {(Object.keys(tabConfig) as CreationType[]).map((type) => {
               const config = tabConfig[type];
               return (
                 <button
                   key={type}
                   onClick={() => setActiveTab(type)}
-                  className={`flex-1 flex items-center justify-center gap-1.5 md:gap-2 px-3 md:px-6 py-2.5 md:py-3 rounded-lg dark:rounded-xl font-medium transition-all text-sm md:text-base touch-manipulation ${
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-full font-medium transition-all text-xs sm:text-sm touch-manipulation ${
                     activeTab === type
-                      ? 'bg-gradient-to-r from-banana-500 to-banana-600 dark:from-banana dark:to-banana text-black shadow-yellow dark:shadow-lg dark:shadow-banana/20'
-                      : 'bg-white dark:bg-background-elevated border border-gray-200 dark:border-border-primary text-gray-700 dark:text-foreground-secondary hover:bg-banana-50 dark:hover:bg-background-hover active:bg-banana-100'
+                      ? 'bg-gradient-to-r from-[#F28133] to-[#E45819] text-white shadow-brand'
+                      : 'bg-background-secondary/80 border border-border-primary text-foreground-secondary hover:text-foreground-primary hover:border-brand-border hover:bg-brand-pale/60'
                   }`}
                 >
-                  <span className="scale-90 md:scale-100">{config.icon}</span>
+                  <span className="scale-90">{config.icon}</span>
                   <span className="truncate">{config.label}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* 描述 */}
+          {/* 当前起步方式说明 */}
           <div className="relative">
-            <p className="text-sm md:text-base mb-4 md:mb-6 leading-relaxed">
-              <span className="inline-flex items-center gap-2 text-gray-600 dark:text-foreground-tertiary">
-                <Lightbulb size={16} className="text-banana-600 dark:text-banana flex-shrink-0" />
-                <span className="font-semibold">
+            <p className="text-xs sm:text-sm mb-4 leading-relaxed">
+              <span className="inline-flex items-center gap-2 text-foreground-secondary">
+                <Lightbulb size={15} className="text-brand-500 flex-shrink-0" />
+                <span className="font-medium">
                   {tabConfig[activeTab].description}
                 </span>
                 {tabConfig[activeTab].example && (
                   <span className="relative group/tip inline-flex">
-                    <HelpCircle size={15} className="text-gray-400 dark:text-foreground-tertiary hover:text-banana-600 dark:hover:text-banana cursor-help transition-colors" />
-                    <span className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 hidden group-hover/tip:block z-50 w-72 md:w-80 p-3 bg-white dark:bg-background-elevated border border-gray-200 dark:border-border-primary rounded-lg shadow-xl dark:shadow-none text-xs text-gray-700 dark:text-foreground-secondary whitespace-pre-line leading-relaxed">
+                    <HelpCircle size={15} className="text-foreground-tertiary hover:text-brand-600 cursor-help transition-colors" />
+                    <span className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 hidden group-hover/tip:block z-50 w-72 md:w-80 p-3.5 bg-background-elevated border border-border-primary rounded-xl shadow-warm-lg text-xs text-foreground-secondary whitespace-pre-line leading-relaxed">
                       {tabConfig[activeTab].example}
-                      <span className="absolute left-1/2 -translate-x-1/2 top-full -mt-px w-2 h-2 bg-white dark:bg-background-elevated border-r border-b border-gray-200 dark:border-border-primary rotate-45" />
                     </span>
                   </span>
                 )}
               </span>
             </p>
           </div>
+
+          {/* 按课题备课：快捷教学场景示例胶囊 */}
+          {activeTab === 'idea' && !reportMode && (
+            <div className="flex flex-wrap items-center gap-2 mb-3.5">
+              <span className="text-xs text-foreground-tertiary">常见备课场景：</span>
+              {LESSON_QUICK_PROMPTS.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => setFreeContent(item.text)}
+                  className="px-3 py-1 rounded-full text-xs bg-brand-pale/75 border border-brand-border/80 text-brand-ink hover:bg-brand-100/80 transition-colors"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* 输入区 - 带工具栏 */}
           <div className="mb-2">
