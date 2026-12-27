@@ -710,4 +710,5 @@ if __name__ == '__main__':
             f"Port {port} busy or another instance owns the data root; "
             "skipped orphaned task reconciliation"
         )
-    app.run(host='0.0.0.0', port=port, debug=debug, use_reloader=debug)
+    host = os.getenv('BACKEND_HOST', '0.0.0.0')
+    app.run(host=host, port=port, debug=debug, use_reloader=debug)
