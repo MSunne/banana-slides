@@ -3,11 +3,12 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
-import { Sparkles, FileText, FileEdit, Paperclip, Palette, Lightbulb, HelpCircle, ChevronDown, Upload, RefreshCw, FilePlus, ArrowRight, X, BookOpen } from 'lucide-react';
-import { Button, Card, useToast, MaterialGeneratorModal, MaterialCenterModal, MaterialSelector, ReferenceFileList, ReferenceFileSelector, FilePreviewModal, HelpModal, Footer, TextStyleSelector, AppHeader } from '@/components/shared';
+import { Sparkles, FileText, FileEdit, Paperclip, Palette, Lightbulb, HelpCircle, ChevronDown, Upload, RefreshCw, FilePlus, ArrowRight, X, BookOpen, AlertCircle } from 'lucide-react';
+import { Button, Card, useToast, MaterialGeneratorModal, MaterialCenterModal, MaterialSelector, ReferenceFileList, ReferenceFileSelector, FilePreviewModal, HelpModal, Footer, TextStyleSelector, AppHeader, RetentionNoticeBanner } from '@/components/shared';
 import { MarkdownTextarea, type MarkdownTextareaRef } from '@/components/shared/MarkdownTextarea';
 import { TemplateSelector, getTemplateFile } from '@/components/shared/TemplateSelector';
 import { listUserTemplates, type UserTemplate, uploadReferenceFile, type ReferenceFile, associateFileToProject, triggerFileParse, associateMaterialsToProject, createPptRenovationProject } from '@/api/endpoints';
+import { emitQuotaExceeded, isQuotaExceededError } from '@/api/client';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { devLog } from '@/utils/logger';
@@ -214,9 +215,28 @@ export const Home: React.FC = () => {
   const navigate = useNavigate();
   const { i18n } = useTranslation();
   const t = useT(homeI18n);
-  const { teacher, bootstrap } = useAuthStore();
+  const { teacher, quota, bootstrap, refreshTeacher } = useAuthStore();
   const { initializeProject, isGlobalLoading, switchTemplateMode } = useProjectStore();
   const { show, ToastContainer } = useToast();
+
+  useEffect(() => {
+    refreshTeacher();
+  }, [refreshTeacher]);
+
+  const dailyLimit = quota?.daily_project_limit ?? 0;
+  const todayProjects = quota?.today_projects ?? 0;
+  const isDailyProjectLimitReached = dailyLimit > 0 && todayProjects >= dailyLimit;
+
+  const openDailyLimitModal = useCallback(() => {
+    const contact = (bootstrap?.contact_info || '').trim();
+    const contactSuffix = contact ? `（${contact}）` : '';
+    emitQuotaExceeded({
+      action_type: 'project_create',
+      quota: quota || undefined,
+      contact_info: contact,
+      message: `您今日制作 PPT 课件已超出每日限额（${dailyLimit} 份），如需继续制作或提升额度，请与我们联系${contactSuffix}，或明天再继续使用。`,
+    });
+  }, [bootstrap?.contact_info, dailyLimit, quota]);
 
   const [activeTab, setActiveTab] = useState<CreationType>('idea');
   const [multiTemplateMode, setMultiTemplateMode] = useState(false);
@@ -597,6 +617,10 @@ export const Home: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async () => {
+    if (isDailyProjectLimitReached) {
+      openDailyLimitModal();
+      return;
+    }
     if (structured && !reportFields.topic.trim()) {
       show({ message: i18n.language?.startsWith('zh') ? '请填写主题后继续' : 'Enter a topic to continue', type: 'error' });
       return;
@@ -650,6 +674,7 @@ export const Home: React.FC = () => {
         // Clear draft
         sessionStorage.removeItem('home-draft-content');
         sessionStorage.removeItem('home-draft-tab');
+        refreshTeacher();
 
         // Navigate to detail editor (will poll for task completion with skeleton UI)
         navigate(`/project/${projectId}/detail`);
@@ -735,9 +760,11 @@ export const Home: React.FC = () => {
         devLog('No materials to associate');
       }
       
+      refreshTeacher();
       navigate(`/project/${projectId}/outline`);
     } catch (error: any) {
       console.error('创建项目失败:', error);
+      if (isQuotaExceededError(error)) return;
       const msg = error?.response?.data?.error?.message || error?.message || t('home.messages.projectCreateFailed');
       show({ message: msg, type: 'error' });
     } finally {
@@ -747,6 +774,10 @@ export const Home: React.FC = () => {
 
   // 创建空白项目：不生成大纲，直接进入大纲页手动添加/导入页面
   const handleCreateBlank = async () => {
+    if (isDailyProjectLimitReached) {
+      openDailyLimitModal();
+      return;
+    }
     setIsSubmitting(true);
     try {
       const styleDesc = templateStyle.trim() ? templateStyle.trim() : undefined;
@@ -767,9 +798,11 @@ export const Home: React.FC = () => {
         }
       }
 
+      refreshTeacher();
       navigate(`/project/${projectId}/outline`);
     } catch (error: any) {
       console.error('创建空白项目失败:', error);
+      if (isQuotaExceededError(error)) return;
       const msg = error?.response?.data?.error?.message || error?.message || t('home.messages.projectCreateFailed');
       show({ message: msg, type: 'error' });
     } finally {
@@ -805,7 +838,44 @@ export const Home: React.FC = () => {
           <p className="text-sm md:text-base text-foreground-secondary max-w-2xl mx-auto">
             {bootstrap?.brand_subtitle || t('home.subtitle')} — 输入课题、粘贴教案或导入往年课件，省去排版内耗，从容走上讲台。
           </p>
+
+          {dailyLimit > 0 && !isDailyProjectLimitReached && (
+            <div className="pt-1 flex justify-center">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs bg-background-elevated/90 border border-border-primary text-foreground-secondary shadow-sm">
+                <span>今日备课额度：已制作</span>
+                <strong className="text-brand-600 font-semibold">
+                  {todayProjects} / {dailyLimit}
+                </strong>
+                <span>份 PPT</span>
+              </span>
+            </div>
+          )}
         </div>
+
+        {/* 超出每日限额醒目提示条 */}
+        {isDailyProjectLimitReached && (
+          <div
+            role="alert"
+            className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 rounded-2xl bg-brand-pale border border-brand-border text-brand-ink shadow-sm"
+          >
+            <div className="flex items-start gap-2.5 text-sm leading-relaxed">
+              <AlertCircle size={18} className="text-brand-600 flex-shrink-0 mt-0.5" />
+              <span>
+                您今日制作 PPT 课件已达每日限额（<strong>{todayProjects} / {dailyLimit} 份</strong>），如需继续制作或提升额度，请与我们联系
+                {bootstrap?.contact_info ? `（${bootstrap.contact_info}）` : ''}。
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={openDailyLimitModal}
+              className="flex-shrink-0 self-end sm:self-center"
+            >
+              联系我们
+            </Button>
+          </div>
+        )}
 
         {/* 课件创作主卡片 */}
         <Card className="p-5 md:p-8 bg-background-elevated border border-border-primary shadow-warm-lg rounded-[24px]">
@@ -1146,6 +1216,8 @@ export const Home: React.FC = () => {
               />
             )}
           </div>
+
+          <RetentionNoticeBanner variant="banner" className="mt-2" />
 
         </Card>
       </main>

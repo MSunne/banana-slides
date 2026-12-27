@@ -55,6 +55,9 @@ class Project(db.Model):
     
     def to_dict(self, include_pages=False):
         """Convert to dictionary"""
+        from services.storage_service import compute_project_expiry, get_storage_service
+
+        storage = get_storage_service()
         # Format created_at and updated_at with UTC timezone indicator for proper frontend parsing
         created_at_str = None
         if self.created_at:
@@ -63,7 +66,25 @@ class Project(db.Model):
         updated_at_str = None
         if self.updated_at:
             updated_at_str = self.updated_at.isoformat() + 'Z' if not self.updated_at.tzinfo else self.updated_at.isoformat()
+
+        template_url = None
+        if self.template_image_path:
+            template_url = storage.resolve_url(
+                self.template_image_path,
+                fallback_local_url=f'/files/{self.id}/template/{self.template_image_path.split("/")[-1]}',
+            )
         
+        try:
+            from .platform_settings import PlatformSettings
+            export_cfg = PlatformSettings.get_export_config()
+        except Exception:
+            export_cfg = {
+                'export_extractor_method': self.export_extractor_method or 'hybrid',
+                'export_inpaint_method': self.export_inpaint_method or 'hybrid',
+                'export_allow_partial': self.export_allow_partial or False,
+                'enable_icon_subject_extraction': True if self.enable_icon_subject_extraction is None else bool(self.enable_icon_subject_extraction),
+            }
+
         data = {
             'project_id': self.id,
             'teacher_id': self.teacher_id,
@@ -75,15 +96,17 @@ class Project(db.Model):
             'outline_requirements': self.outline_requirements,
             'description_requirements': self.description_requirements,
             'creation_type': self.creation_type,
-            'template_image_url': f'/files/{self.id}/template/{self.template_image_path.split("/")[-1]}' if self.template_image_path else None,
+            'template_image_url': template_url,
             'template_style': self.template_style,
             'template_mode': self.template_mode or 'single',
-            'export_extractor_method': self.export_extractor_method or 'hybrid',
-            'export_inpaint_method': self.export_inpaint_method or 'hybrid',
-            'export_allow_partial': self.export_allow_partial or False,
-            'enable_icon_subject_extraction': True if self.enable_icon_subject_extraction is None else bool(self.enable_icon_subject_extraction),
+            'export_extractor_method': export_cfg['export_extractor_method'],
+            'export_inpaint_method': export_cfg['export_inpaint_method'],
+            'export_allow_partial': export_cfg['export_allow_partial'],
+            'enable_icon_subject_extraction': export_cfg['enable_icon_subject_extraction'],
             'image_aspect_ratio': self.image_aspect_ratio,
             'status': self.status,
+            'retention_days': storage.retention_days,
+            'expires_at': compute_project_expiry(self.created_at, storage.retention_days),
             'created_at': created_at_str,
             'updated_at': updated_at_str,
         }

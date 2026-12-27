@@ -122,8 +122,12 @@ def artifact_allowed(project_id, filename, *, verify=False):
 
 
 def publish(app, run, result, page_count):
+    import shutil
+    from datetime import timedelta, timezone
     from sqlalchemy import update
-    from models import db, Task
+    from models import db, Project, ProjectExportArtifact, Task
+    from services.storage_service import get_storage_service
+
     root = workspace(app, run.project_id, run.task_id)
     source = root / 'result.pptx'
     if Path(result['path']).resolve() != source.resolve():
@@ -137,13 +141,39 @@ def publish(app, run, result, page_count):
         if len(slides) != page_count:
             raise ValueError('Export slide count does not match the selected pages')
     sync_file(source)
+
+    storage = get_storage_service(app.config['UPLOAD_FOLDER'])
+    file_size = source.stat().st_size
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    expires_at = now_naive + timedelta(days=storage.retention_days)
+    project = db.session.get(Project, run.project_id)
+
     destination = Path(app.config['UPLOAD_FOLDER']) / run.project_id / 'exports' / run.artifact_filename
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    uploaded_ref = None
+    if storage.is_qiniu_enabled:
+        key = storage.build_project_key(run.project_id, 'exports', run.artifact_filename)
+        uploaded_ref = storage.upload_file(
+            key,
+            source,
+            filename=run.artifact_filename,
+            content_type='application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            delete_after_days=storage.retention_days,
+        )
+        download_url = storage.build_public_url(uploaded_ref, attachment_filename=run.artifact_filename)
+        storage_provider = 'qiniu'
+        storage_key = uploaded_ref
+    else:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        download_url = f'/files/{run.project_id}/exports/{run.artifact_filename}'
+        storage_provider = 'local'
+        storage_key = f'{run.project_id}/exports/{run.artifact_filename}'
+
     db.session.expire_all()
     task = db.session.get(Task, run.task_id)
     payload = {**task.get_progress(), 'total': 100, 'completed': 100, 'percent': 100,
                'failed': 0, 'current_step': '导出完成', 'resumable': False,
-               'download_url': f'/files/{run.project_id}/exports/{run.artifact_filename}',
+               'download_url': download_url,
+               'expires_at': expires_at.isoformat() + 'Z',
                'filename': run.artifact_filename, 'warnings': result['warnings'],
                'warning_details': result['warning_details'], 'reused_nodes': result['reused_nodes']}
     try:
@@ -151,20 +181,44 @@ def publish(app, run, result, page_count):
             status='COMPLETED', progress=json.dumps(payload, ensure_ascii=False), completed_at=datetime.utcnow()))
         if changed.rowcount != 1:
             db.session.rollback()
+            if uploaded_ref:
+                storage.delete_ref(uploaded_ref)
             raise ExportAborted('任务已终止，未发布产物')
         run.artifact_sha256 = result['sha256']
-        os.replace(source, destination)
-        if os.name != 'nt':
-            directory = os.open(destination.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+        artifact = ProjectExportArtifact(
+            project_id=run.project_id,
+            teacher_id=project.teacher_id if project else None,
+            task_id=run.task_id,
+            filename=run.artifact_filename,
+            file_type='pptx',
+            file_size=file_size,
+            storage_provider=storage_provider,
+            storage_key=storage_key,
+            sha256=result['sha256'],
+            created_at=now_naive,
+            expires_at=expires_at,
+        )
+        db.session.add(artifact)
+        if not storage.is_qiniu_enabled:
+            os.replace(source, destination)
+            if os.name != 'nt':
+                directory = os.open(destination.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        else:
+            source.unlink(missing_ok=True)
         db.session.commit()
     except BaseException:
         db.session.rollback()
+        if uploaded_ref:
+            storage.delete_ref(uploaded_ref)
         destination.unlink(missing_ok=True)
         raise
+
+    if storage.is_qiniu_enabled:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def run_task(task_id, app):

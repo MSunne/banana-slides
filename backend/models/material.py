@@ -28,11 +28,19 @@ class Material(db.Model):
     
     def to_dict(self):
         """Convert to dictionary"""
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        resolved_url = self.url
+        if is_qiniu_ref(self.relative_path):
+            resolved_url = get_storage_service().resolve_url(
+                self.relative_path,
+                fallback_local_url=self.url,
+            )
         return {
             'id': self.id,
             'project_id': self.project_id,
             'filename': self.filename,
-            'url': self.url,
+            'url': resolved_url,
             'relative_path': self.relative_path,
             'caption': self.caption,
             'original_filename': self.original_filename,

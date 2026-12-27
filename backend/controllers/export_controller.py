@@ -5,15 +5,16 @@ import logging
 import os
 import io
 import shutil
+import tempfile
 import time
 import uuid
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from flask import Blueprint, request, current_app
 from werkzeug.utils import secure_filename
-from models import db, Project, Page, Task
+from models import db, Project, Page, Task, ProjectExportArtifact
 from utils import (
     error_response, not_found, bad_request, success_response,
     parse_page_ids_from_query, parse_page_ids_from_body, get_filtered_pages
@@ -21,6 +22,7 @@ from utils import (
 from services import ExportService, FileService
 from services.ai_service_manager import get_ai_service
 from services.prompts import normalize_narration_generation_config
+from services.storage_service import get_storage_service, is_qiniu_ref
 
 logger = logging.getLogger(__name__)
 
@@ -53,55 +55,133 @@ def _resolve_exports_root(project_id):
     return exports_root
 
 
+def _publish_export_artifact(
+    *,
+    project: Project,
+    local_output_path: Path,
+    filename: str,
+    file_type: str,
+    content_type: str,
+    task_id: str | None = None,
+    sha256: str | None = None,
+) -> tuple[str, str, ProjectExportArtifact]:
+    """Upload finished export to Qiniu (14-day TTL) & delete local copy, or keep local copy."""
+    storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+    file_size = local_output_path.stat().st_size if local_output_path.exists() else 0
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    expires_at = now_naive + timedelta(days=storage.retention_days)
+
+    if storage.is_qiniu_enabled:
+        key = storage.build_project_key(project.id, 'exports', filename)
+        storage_ref = storage.upload_file(
+            key,
+            local_output_path,
+            filename=filename,
+            content_type=content_type,
+            delete_after_days=storage.retention_days,
+        )
+        local_output_path.unlink(missing_ok=True)
+        download_url = storage.build_public_url(storage_ref, attachment_filename=filename)
+        download_url_absolute = download_url
+        provider = 'qiniu'
+    else:
+        exports_dir = Path(current_app.config['UPLOAD_FOLDER']) / project.id / 'exports'
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        final_local = exports_dir / filename
+        if local_output_path.resolve() != final_local.resolve():
+            shutil.move(str(local_output_path), str(final_local))
+        storage_ref = final_local.relative_to(Path(current_app.config['UPLOAD_FOLDER'])).as_posix()
+        download_url = f"/files/{project.id}/exports/{filename}"
+        base_url = request.url_root.rstrip("/")
+        download_url_absolute = f"{base_url}{download_url}"
+        provider = 'local'
+
+    # Upsert artifact row for same (project_id, filename)
+    existing = ProjectExportArtifact.query.filter_by(project_id=project.id, filename=filename).first()
+    if existing:
+        if is_qiniu_ref(existing.storage_key) and existing.storage_key != storage_ref:
+            storage.delete_ref(existing.storage_key)
+        existing.file_type = file_type
+        existing.file_size = file_size
+        existing.storage_provider = provider
+        existing.storage_key = storage_ref
+        existing.task_id = task_id or existing.task_id
+        existing.sha256 = sha256 or existing.sha256
+        existing.created_at = now_naive
+        existing.expires_at = expires_at
+        artifact = existing
+    else:
+        artifact = ProjectExportArtifact(
+            project_id=project.id,
+            teacher_id=project.teacher_id,
+            task_id=task_id,
+            filename=filename,
+            file_type=file_type,
+            file_size=file_size,
+            storage_provider=provider,
+            storage_key=storage_ref,
+            sha256=sha256,
+            created_at=now_naive,
+            expires_at=expires_at,
+        )
+        db.session.add(artifact)
+    db.session.commit()
+    return download_url, download_url_absolute, artifact
+
+
 @export_bp.route('/<project_id>/exports', methods=['GET'])
 def list_exports(project_id):
     """
-    GET /api/projects/{project_id}/exports - 列出项目已导出的文件
-
-    返回 exports 目录下的文件列表（名称、大小、修改时间、下载链接）。
+    GET /api/projects/{project_id}/exports - 列出项目已导出的文件（优先读取云端元数据表并兼容本地遗留）
     """
     try:
         project = db.session.get(Project, project_id)
         if not project:
             return not_found('Project')
 
-        exports_root = _resolve_exports_root(project_id)
-        if exports_root is None:
-            return bad_request('Invalid project ID')
-
-        if not exports_root.is_dir():
-            return success_response(data={"files": []})
-
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        artifacts = (
+            ProjectExportArtifact.query.filter_by(project_id=project_id)
+            .order_by(ProjectExportArtifact.created_at.desc())
+            .all()
+        )
         files = []
-        for filepath in sorted(exports_root.iterdir(), key=lambda path: path.name):
-            name = filepath.name
-            if not filepath.is_file():
+        seen_names = set()
+        for art in artifacts:
+            if art.expires_at and art.expires_at < now_naive:
                 continue
-            # 跳过临时目录和隐藏文件
-            if name.startswith('.') or name.startswith('_'):
-                continue
-            from export_runtime.tasks import artifact_allowed
-            if not artifact_allowed(project_id, name):
-                continue
+            files.append(art.to_dict())
+            seen_names.add(art.filename)
 
-            stat = filepath.stat()
-            ext = os.path.splitext(name)[1].lower()
-            file_type = {
-                '.mp4': 'video', '.pptx': 'pptx', '.pdf': 'pdf',
-                '.zip': 'images', '.png': 'image', '.jpg': 'image',
-            }.get(ext, 'other')
+        # Backward compatibility: include any legacy local files in exports/ not yet in DB
+        exports_root = _resolve_exports_root(project_id)
+        if exports_root is not None and exports_root.is_dir():
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+            for filepath in sorted(exports_root.iterdir(), key=lambda path: path.name):
+                name = filepath.name
+                if name in seen_names or not filepath.is_file() or name.startswith('.') or name.startswith('_'):
+                    continue
+                from export_runtime.tasks import artifact_allowed
+                if not artifact_allowed(project_id, name):
+                    continue
+                stat = filepath.stat()
+                ext = os.path.splitext(name)[1].lower()
+                file_type = {
+                    '.mp4': 'video', '.pptx': 'pptx', '.pdf': 'pdf',
+                    '.zip': 'images', '.png': 'image', '.jpg': 'image',
+                }.get(ext, 'other')
+                mod_dt = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).replace(tzinfo=None)
+                exp_dt = mod_dt + timedelta(days=storage.retention_days)
+                files.append({
+                    "filename": name,
+                    "type": file_type,
+                    "size": stat.st_size,
+                    "modified_at": mod_dt.isoformat() + 'Z',
+                    "expires_at": exp_dt.isoformat() + 'Z',
+                    "download_url": f"/files/{project_id}/exports/{name}",
+                })
 
-            files.append({
-                "filename": name,
-                "type": file_type,
-                "size": stat.st_size,
-                "modified_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(stat.st_mtime)),
-                "download_url": f"/files/{project_id}/exports/{name}",
-            })
-
-        # 按修改时间倒序
-        files.sort(key=lambda f: f['modified_at'], reverse=True)
-
+        files.sort(key=lambda f: f.get('modified_at') or '', reverse=True)
         return success_response(data={"files": files})
 
     except Exception as e:
@@ -111,7 +191,7 @@ def list_exports(project_id):
 @export_bp.route('/<project_id>/exports/<filename>', methods=['DELETE'])
 def delete_export(project_id, filename):
     """
-    DELETE /api/projects/{project_id}/exports/{filename} - 删除项目已导出的文件
+    DELETE /api/projects/{project_id}/exports/{filename} - 删除项目已导出的文件（同步删七牛与本地）
     """
     try:
         project = db.session.get(Project, project_id)
@@ -122,23 +202,33 @@ def delete_export(project_id, filename):
         if not safe_filename or safe_filename != filename:
             return bad_request('Invalid export filename')
 
+        deleted_any = False
+        artifact = ProjectExportArtifact.query.filter_by(project_id=project_id, filename=safe_filename).first()
+        if artifact:
+            if is_qiniu_ref(artifact.storage_key):
+                get_storage_service(current_app.config['UPLOAD_FOLDER']).delete_ref(artifact.storage_key)
+            db.session.delete(artifact)
+            db.session.commit()
+            deleted_any = True
+
         exports_root = _resolve_exports_root(project_id)
-        if exports_root is None:
-            return bad_request('Invalid project ID')
-        file_path = (exports_root / safe_filename).resolve()
+        if exports_root is not None:
+            file_path = (exports_root / safe_filename).resolve()
+            try:
+                file_path.relative_to(exports_root)
+                if file_path.is_file():
+                    file_path.unlink()
+                    deleted_any = True
+            except ValueError:
+                return bad_request('Invalid export filename')
 
-        try:
-            file_path.relative_to(exports_root)
-        except ValueError:
-            return bad_request('Invalid export filename')
-
-        if not file_path.is_file():
+        if not deleted_any:
             return not_found('File')
 
-        file_path.unlink()
         return success_response(data={"filename": safe_filename}, message="Export file deleted")
 
     except Exception as e:
+        db.session.rollback()
         return error_response('SERVER_ERROR', str(e), 500)
 
 
@@ -189,37 +279,39 @@ def export_pptx(project_id):
         if not image_paths:
             return bad_request("No generated images found for project")
         
-        # Determine export directory and filename
-        exports_dir = file_service._get_exports_dir(project_id)
-
         # Get filename from query params or use default
         filename = secure_filename(request.args.get('filename', f'presentation_{project_id}.pptx'))
         if not filename.endswith('.pptx'):
             filename += '.pptx'
 
-        output_path = os.path.join(exports_dir, filename)
-
         transition_effects, transition_error = _parse_pptx_transition_effects()
         if transition_error:
             return bad_request(transition_error)
 
-        # Generate PPTX file on disk
-        ExportService.create_pptx_from_images(
-            image_paths,
-            output_file=output_path,
-            aspect_ratio=project.image_aspect_ratio,
-            transition_effects=transition_effects,
-        )
-
-        # Build download URLs
-        download_path = f"/files/{project_id}/exports/{filename}"
-        base_url = request.url_root.rstrip("/")
-        download_url_absolute = f"{base_url}{download_path}"
+        tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_exp_pptx_'))
+        try:
+            output_path = tmp_dir / filename
+            ExportService.create_pptx_from_images(
+                image_paths,
+                output_file=str(output_path),
+                aspect_ratio=project.image_aspect_ratio,
+                transition_effects=transition_effects,
+            )
+            download_path, download_url_absolute, artifact = _publish_export_artifact(
+                project=project,
+                local_output_path=output_path,
+                filename=filename,
+                file_type='pptx',
+                content_type='application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            )
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
         return success_response(
             data={
                 "download_url": download_path,
                 "download_url_absolute": download_url_absolute,
+                "expires_at": artifact.to_dict().get("expires_at"),
             },
             message="Export PPTX task created"
         )
@@ -272,28 +364,34 @@ def export_pdf(project_id):
         if not image_paths:
             return bad_request("No generated images found for project")
         
-        # Determine export directory and filename
-        exports_dir = file_service._get_exports_dir(project_id)
-
         # Get filename from query params or use default
         filename = secure_filename(request.args.get('filename', f'presentation_{project_id}.pdf'))
         if not filename.endswith('.pdf'):
             filename += '.pdf'
 
-        output_path = os.path.join(exports_dir, filename)
-
-        # Generate PDF file on disk
-        ExportService.create_pdf_from_images(image_paths, output_file=output_path, aspect_ratio=project.image_aspect_ratio)
-
-        # Build download URLs
-        download_path = f"/files/{project_id}/exports/{filename}"
-        base_url = request.url_root.rstrip("/")
-        download_url_absolute = f"{base_url}{download_path}"
+        tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_exp_pdf_'))
+        try:
+            output_path = tmp_dir / filename
+            ExportService.create_pdf_from_images(
+                image_paths,
+                output_file=str(output_path),
+                aspect_ratio=project.image_aspect_ratio,
+            )
+            download_path, download_url_absolute, artifact = _publish_export_artifact(
+                project=project,
+                local_output_path=output_path,
+                filename=filename,
+                file_type='pdf',
+                content_type='application/pdf',
+            )
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
         return success_response(
             data={
                 "download_url": download_path,
                 "download_url_absolute": download_url_absolute,
+                "expires_at": artifact.to_dict().get("expires_at"),
             },
             message="Export PDF task created"
         )
@@ -338,30 +436,42 @@ def export_images(project_id):
         if not image_items:
             return bad_request("No generated images found for project")
 
-        exports_dir = file_service._get_exports_dir(s_project_id)
         timestamp = int(time.time())
+        tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_exp_img_'))
+        try:
+            if len(image_items) == 1:
+                page, path = image_items[0]
+                ext = os.path.splitext(path)[1] or '.png'
+                filename = f'slide_{page.id}_{timestamp}{ext}'
+                output_path = tmp_dir / filename
+                shutil.copy2(path, output_path)
+                file_type = 'image'
+                content_type = 'image/png' if ext.lower() == '.png' else 'image/jpeg'
+            else:
+                filename = f'slides_{s_project_id}_{timestamp}.zip'
+                output_path = tmp_dir / filename
+                with zipfile.ZipFile(output_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+                    for page, path in image_items:
+                        ext = os.path.splitext(path)[1] or '.png'
+                        zf.write(path, f'slide_{page.order_index + 1:03d}{ext}')
+                file_type = 'images'
+                content_type = 'application/zip'
 
-        if len(image_items) == 1:
-            page, path = image_items[0]
-            ext = os.path.splitext(path)[1] or '.png'
-            filename = f'slide_{page.id}_{timestamp}{ext}'
-            output_path = os.path.join(exports_dir, filename)
-            shutil.copy2(path, output_path)
-        else:
-            filename = f'slides_{s_project_id}_{timestamp}.zip'
-            output_path = os.path.join(exports_dir, filename)
-            with zipfile.ZipFile(output_path, 'w', zipfile.ZIP_DEFLATED) as zf:
-                for page, path in image_items:
-                    ext = os.path.splitext(path)[1] or '.png'
-                    zf.write(path, f'slide_{page.order_index + 1:03d}{ext}')
-
-        download_path = f"/files/{s_project_id}/exports/{filename}"
-        base_url = request.url_root.rstrip("/")
+            download_path, download_url_absolute, artifact = _publish_export_artifact(
+                project=project,
+                local_output_path=output_path,
+                filename=filename,
+                file_type=file_type,
+                content_type=content_type,
+            )
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
         return success_response(
             data={
                 "download_url": download_path,
-                "download_url_absolute": f"{base_url}{download_path}",
+                "download_url_absolute": download_url_absolute,
+                "expires_at": artifact.to_dict().get("expires_at"),
             },
             message="Export images completed"
         )

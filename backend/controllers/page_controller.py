@@ -5,7 +5,7 @@ import logging
 from flask import Blueprint, request, current_app
 from models import db, Project, Page, PageImageVersion, Task
 from utils import success_response, error_response, not_found, bad_request
-from utils.auth import check_and_record_quota
+from utils.auth import check_and_record_quota, quota_exceeded_response
 from services import FileService, ProjectContext
 from services.ai_service_manager import get_ai_service
 from services.task_manager import (
@@ -458,7 +458,7 @@ def generate_page_image(project_id, page_id):
 
         ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=project_id)
         if not ok:
-            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+            return quota_exceeded_response(quota_err, 'image_generate')
         
         # Reconstruct full outline with part structure
         all_pages = Page.query.filter_by(project_id=project_id).order_by(Page.order_index).all()
@@ -646,7 +646,7 @@ def edit_page_image(project_id, page_id):
 
         ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=project_id)
         if not ok:
-            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+            return quota_exceeded_response(quota_err, 'image_generate')
         
         # Initialize services
         ai_service = get_ai_service()
@@ -720,7 +720,26 @@ def edit_page_image(project_id, page_id):
             if isinstance(desc_image_urls, list):
                 additional_ref_images.extend(desc_image_urls)
         
-        # 3. Save and add uploaded files to a persistent location
+        # 3. Direct-uploaded Qiniu context images (zero server upload traffic)
+        context_image_keys = (
+            context_images.get('uploaded_keys', [])
+            if isinstance(context_images, dict)
+            else data.get('context_image_keys', [])
+        )
+        if isinstance(context_image_keys, str):
+            try:
+                context_image_keys = json.loads(context_image_keys)
+            except Exception:
+                context_image_keys = []
+        if isinstance(context_image_keys, list) and context_image_keys:
+            from services.storage_service import get_storage_service, to_qiniu_ref
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+            for raw_key in context_image_keys:
+                if raw_key:
+                    vkey = storage.validate_key_prefix(str(raw_key), f"projects/{project_id}/edit-context")
+                    additional_ref_images.append(to_qiniu_ref(vkey))
+
+        # 4. Save and add multipart uploaded files to a temporary location (fallback)
         temp_dir = None
         if uploaded_files:
             # Create a temporary directory in the project's upload folder

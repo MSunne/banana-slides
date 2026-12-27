@@ -1350,11 +1350,14 @@ def generate_material_image_task(task_id: str, project_id: str, prompt: str,
             
             # Save generated material image
             relative_path = file_service.save_material_image(image, actual_project_id)
-            relative = Path(relative_path)
-            filename = relative.name
-            
-            # Construct frontend-accessible URL
-            image_url = file_service.get_file_url(actual_project_id, 'materials', filename)
+            from services.storage_service import get_storage_service, is_qiniu_ref
+            if is_qiniu_ref(relative_path):
+                filename = relative_path.rsplit('/', 1)[-1]
+                image_url = get_storage_service(file_service.upload_folder).resolve_url(relative_path)
+            else:
+                relative = Path(relative_path)
+                filename = relative.name
+                image_url = file_service.get_file_url(actual_project_id, 'materials', filename)
             
             # Save material info to database
             resolved_teacher_id = teacher_id
@@ -1442,7 +1445,12 @@ def process_material_image_task(
             source_aspect_ratio = aspect_ratio
 
             if source_image_path:
-                source_image = Image.open(source_image_path).convert('RGB')
+                from services.storage_service import is_qiniu_ref
+                if is_qiniu_ref(source_image_path):
+                    local_source_path = file_service.get_absolute_path(source_image_path)
+                else:
+                    local_source_path = source_image_path
+                source_image = Image.open(local_source_path).convert('RGB')
                 source_aspect_ratio = _aspect_ratio_from_size(*source_image.size)
 
             def mark_processing():
@@ -1486,7 +1494,8 @@ def process_material_image_task(
                     bbox = _normalize_selection_bbox(selection, source_image.size)
                     marked_reference = _create_marked_reference_image(source_image, bbox)
                     if not temp_dir:
-                        raise ValueError("区域操作需要 temp_dir")
+                        import tempfile as _tempfile
+                        temp_dir = _tempfile.mkdtemp(prefix='lxx_mat_region_')
 
                     marked_reference_path = str(Path(temp_dir) / f"{task_id}_marked_region.png")
                     marked_reference.save(marked_reference_path)
@@ -1522,9 +1531,14 @@ def process_material_image_task(
 
             actual_project_id = None if (project_id == 'global' or project_id is None) else project_id
             relative_path = file_service.save_material_image(result_image, actual_project_id)
-            relative = Path(relative_path)
-            filename = relative.name
-            image_url = file_service.get_file_url(actual_project_id, 'materials', filename)
+            from services.storage_service import get_storage_service, is_qiniu_ref
+            if is_qiniu_ref(relative_path):
+                filename = relative_path.rsplit('/', 1)[-1]
+                image_url = get_storage_service(file_service.upload_folder).resolve_url(relative_path)
+            else:
+                relative = Path(relative_path)
+                filename = relative.name
+                image_url = file_service.get_file_url(actual_project_id, 'materials', filename)
 
             resolved_teacher_id = teacher_id
             if not resolved_teacher_id and actual_project_id:
@@ -1815,6 +1829,13 @@ def process_ppt_renovation_task(task_id: str, project_id: str, ai_service,
 
             logger.info(f"Task {task_id} COMPLETED - PPT renovation processed {page_count} pages")
 
+            # In Qiniu cloud mode, remove local renovation scratch dirs (split_pages, template PDF)
+            from services.storage_service import get_storage_service
+            if get_storage_service(app.config['UPLOAD_FOLDER']).is_qiniu_enabled:
+                import shutil
+                shutil.rmtree(project_dir / "split_pages", ignore_errors=True)
+                shutil.rmtree(project_dir / "template", ignore_errors=True)
+
         except Exception as e:
             import traceback
             error_detail = traceback.format_exc()
@@ -1932,7 +1953,9 @@ def export_video_task(
             if not project:
                 raise ValueError(f"Project {project_id} not found")
 
-            export_allow_partial = project.export_allow_partial or False
+            from models import PlatformSettings
+            export_cfg = PlatformSettings.get_export_config()
+            export_allow_partial = export_cfg['export_allow_partial']
             fail_fast = not export_allow_partial
             logger.info(f"视频导出设置: export_allow_partial={export_allow_partial}, fail_fast={fail_fast}")
 
@@ -2115,43 +2138,91 @@ def export_video_task(
                 )
 
             # ── Step 3: 生成视频 ──
-            exports_dir = os.path.join(app.config['UPLOAD_FOLDER'], project_id, 'exports')
-            os.makedirs(exports_dir, exist_ok=True)
+            import shutil
+            import tempfile
+            from datetime import timedelta, timezone
+            from models import ProjectExportArtifact
+            from services.storage_service import get_storage_service
 
+            storage = get_storage_service(app.config['UPLOAD_FOLDER'])
             if not filename.endswith('.mp4'):
                 filename += '.mp4'
 
-            output_path = os.path.join(exports_dir, filename)
-            if os.path.exists(output_path):
-                base_name = filename.rsplit('.', 1)[0]
-                timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
-                filename = f"{base_name}_{timestamp}.mp4"
+            if storage.is_qiniu_enabled:
+                tmp_video_dir = Path(tempfile.mkdtemp(prefix='lxx_video_'))
+                output_path = str(tmp_video_dir / filename)
+            else:
+                tmp_video_dir = None
+                exports_dir = os.path.join(app.config['UPLOAD_FOLDER'], project_id, 'exports')
+                os.makedirs(exports_dir, exist_ok=True)
                 output_path = os.path.join(exports_dir, filename)
+                if os.path.exists(output_path):
+                    base_name = filename.rsplit('.', 1)[0]
+                    timestamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
+                    filename = f"{base_name}_{timestamp}.mp4"
+                    output_path = os.path.join(exports_dir, filename)
 
             video_width = app.config.get('VIDEO_OUTPUT_WIDTH', 1920)
             video_height = app.config.get('VIDEO_OUTPUT_HEIGHT', 1080)
             video_fps = app.config.get('VIDEO_FPS', 25)
             silent_duration = app.config.get('DEFAULT_SILENT_CLIP_DURATION', 3.0)
 
-            generate_narration_video(
-                pages_data=pages_data,
-                output_path=output_path,
-                voice=voice,
-                rate=rate,
-                width=video_width,
-                height=video_height,
-                fps=video_fps,
-                enable_ken_burns=enable_ken_burns,
-                ffmpeg_path=ffmpeg_path,
-                progress_callback=progress_callback,
-                silent_duration=silent_duration,
-                fail_fast=fail_fast,
-                elevenlabs_config=elevenlabs_config,
-                speed=speed,
-            )
+            try:
+                generate_narration_video(
+                    pages_data=pages_data,
+                    output_path=output_path,
+                    voice=voice,
+                    rate=rate,
+                    width=video_width,
+                    height=video_height,
+                    fps=video_fps,
+                    enable_ken_burns=enable_ken_burns,
+                    ffmpeg_path=ffmpeg_path,
+                    progress_callback=progress_callback,
+                    silent_duration=silent_duration,
+                    fail_fast=fail_fast,
+                    elevenlabs_config=elevenlabs_config,
+                    speed=speed,
+                )
 
-            # ── Step 4: 标记完成 ──
-            download_path = f"/files/{project_id}/exports/{filename}"
+                # ── Step 4: 上传到七牛云（14天自动删除）并记录产物元数据 ──
+                file_size = os.path.getsize(output_path) if os.path.exists(output_path) else 0
+                now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+                expires_at = now_naive + timedelta(days=storage.retention_days)
+                if storage.is_qiniu_enabled:
+                    progress_messages.append("正在上传视频到云端加速存储...")
+                    key = storage.build_project_key(project_id, 'exports', filename)
+                    storage_ref = storage.upload_file(
+                        key,
+                        output_path,
+                        filename=filename,
+                        content_type='video/mp4',
+                        delete_after_days=storage.retention_days,
+                    )
+                    download_path = storage.build_public_url(storage_ref, attachment_filename=filename)
+                    storage_provider = 'qiniu'
+                else:
+                    storage_ref = f"{project_id}/exports/{filename}"
+                    download_path = f"/files/{project_id}/exports/{filename}"
+                    storage_provider = 'local'
+
+                artifact = ProjectExportArtifact(
+                    project_id=project_id,
+                    teacher_id=project.teacher_id if project else None,
+                    task_id=task_id,
+                    filename=filename,
+                    file_type='video',
+                    file_size=file_size,
+                    storage_provider=storage_provider,
+                    storage_key=storage_ref,
+                    created_at=now_naive,
+                    expires_at=expires_at,
+                )
+                db.session.add(artifact)
+            finally:
+                if tmp_video_dir is not None:
+                    shutil.rmtree(tmp_video_dir, ignore_errors=True)
+
             progress_messages.append("视频导出完成！")
 
             task = Task.query.get(task_id)
@@ -2166,10 +2237,11 @@ def export_video_task(
                     "percent": 100,
                     "messages": progress_messages,
                     "download_url": download_path,
+                    "expires_at": expires_at.isoformat() + "Z",
                     "filename": filename,
                 })
                 db.session.commit()
-                logger.info(f"✅ 任务 {task_id} 完成 - 视频已导出: {output_path}")
+                logger.info(f"✅ 任务 {task_id} 完成 - 视频已导出: {download_path}")
 
         except Exception as e:
             import traceback

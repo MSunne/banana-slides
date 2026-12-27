@@ -515,7 +515,7 @@ def get_description_to_outline_prompt_markdown(project_context: 'ProjectContext'
 --- 页面文字结束 ---
 {_format_extra_field_instructions(extra_fields)}
 
-素材图片（以 /files/ 开头的本地路径）以 markdown 格式引用，如 ![描述](/files/xxx/image.png)，优先写入"配图与素材"字段；若该字段未启用，则直接附在页面文字之后。
+素材图片（以 /files/ 或 https:// 开头的图片 URL）以 markdown 格式引用，如 ![描述](/files/xxx/image.png) 或 ![描述](https://.../image.png)，优先写入"配图与素材"字段；若该字段未启用，则直接附在页面文字之后。
 """
 
     prompt = (f"""\
@@ -664,7 +664,7 @@ def get_page_description_prompt(project_context: 'ProjectContext', outline: list
 {_format_extra_field_instructions(extra_fields)}
 
 ## 关于素材图片
-如果参考文件中包含以 /files/ 开头的本地文件URL图片（例如 /files/mineru/xxx/image.png），请以 markdown 格式引用（如 ![图片描述](/files/mineru/xxx/image.png)），写入"配图与素材"字段；若该字段未启用，则直接附在页面文字之后。这些图片会被包含在PPT页面中。
+如果参考文件中包含以 /files/ 或 https:// 开头的图片 URL（例如 /files/mineru/xxx/image.png 或云端图片链接），请以 markdown 格式引用（如 ![图片描述](图片URL)），写入"配图与素材"字段；若该字段未启用，则直接附在页面文字之后。这些图片会被包含在PPT页面中。
 {get_language_instruction(language)}
 """)
 
@@ -703,7 +703,7 @@ def get_all_descriptions_stream_prompt(project_context: 'ProjectContext',
 - 细致程度要求：{DETAIL_LEVEL_SPECS[detail_level]}
 
 ## 输出格式
-每页包含"页面文字"与下列额外字段。素材图片（以 /files/ 开头的本地路径）以 markdown 格式引用，优先写入"配图与素材"字段。
+每页包含"页面文字"与下列额外字段。素材图片（以 /files/ 或 https:// 开头的图片 URL）以 markdown 格式引用，优先写入"配图与素材"字段。
 ```
 <!-- BEGIN -->
 
@@ -857,7 +857,7 @@ You are a helpful assistant that modifies PPT page descriptions based on user re
 注意：
 - "页面文字"会被逐字渲染到页面上，不要把设计意图写进去；设计意图写入上面对应字段。
 - 原描述中已有的字段行请保留并按用户要求调整，不要凭空删除。
-- 如果参考文件中包含以 /files/ 开头的本地文件URL图片（例如 /files/mineru/xxx/image.png），请将这些图片以markdown格式输出，例如：![图片描述](/files/mineru/xxx/image.png)，而不是作为普通文本。
+- 如果参考文件中包含以 /files/ 或 https:// 开头的图片 URL（例如 /files/mineru/xxx/image.png 或云端图片链接），请将这些图片以markdown格式输出，例如：![图片描述](图片URL)，而不是作为普通文本。
 
 请返回一个 JSON 数组，每个元素是一个字符串，对应每个页面的修改后描述（按页面顺序）。
 

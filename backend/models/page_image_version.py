@@ -24,6 +24,9 @@ class PageImageVersion(db.Model):
     
     def to_dict(self):
         """Convert to dictionary"""
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        storage = get_storage_service()
         # Get project_id from page relationship
         project_id = self.page.project_id if self.page else None
         # Format created_at with UTC timezone indicator for proper frontend parsing
@@ -31,11 +34,25 @@ class PageImageVersion(db.Model):
         if self.created_at:
             # Add 'Z' suffix to indicate UTC timezone, so frontend can parse it correctly
             created_at_str = self.created_at.isoformat() + 'Z' if not self.created_at.tzinfo else self.created_at.isoformat()
+        image_url = None
+        if self.image_path and project_id:
+            if is_qiniu_ref(self.image_path):
+                image_url = storage.resolve_url(
+                    self.image_path,
+                    thumbnail_width=1920,
+                    quality=85,
+                    image_format='jpg',
+                )
+            else:
+                image_url = storage.resolve_url(
+                    self.image_path,
+                    fallback_local_url=f'/files/{project_id}/pages/{self.image_path.split("/")[-1]}',
+                )
         return {
             'version_id': self.id,
             'page_id': self.page_id,
             'image_path': self.image_path,
-            'image_url': f'/files/{project_id}/pages/{self.image_path.split("/")[-1]}' if self.image_path and project_id else None,
+            'image_url': image_url,
             'version_number': self.version_number,
             'is_current': self.is_current,
             'created_at': created_at_str,

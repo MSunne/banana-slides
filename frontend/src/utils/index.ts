@@ -210,8 +210,8 @@ export function normalizeErrorMessage(
         : 'Editable PPTX export failed: the current style extraction model does not support image input. Switch to a vision-capable image caption model and try again.';
     }
     return isZh
-      ? '可编辑 PPTX 导出失败：文本样式提取没有成功完成。请检查 image caption 模型/API 配置，或在项目设置中开启“允许返回半成品”后重试。'
-      : 'Editable PPTX export failed because text style extraction did not complete. Check the image caption model/API settings, or enable partial results and try again.';
+      ? '可编辑 PPTX 导出失败：文本样式提取没有成功完成。请联系平台管理员检查 image caption 模型/API 配置，或在后台开启“允许返回半成品”后重试。'
+      : 'Editable PPTX export failed because text style extraction did not complete. Ask your platform administrator to check image caption model/API settings or enable partial results and try again.';
   }
 
   return rawMessage;

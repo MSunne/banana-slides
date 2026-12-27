@@ -42,6 +42,7 @@ from controllers.settings_controller import settings_bp
 from controllers.openai_oauth_controller import openai_oauth_bp
 from controllers.auth_controller import public_bp, auth_bp
 from controllers.admin_controller import admin_bp
+from controllers.storage_controller import storage_bp
 from controllers import project_bp, page_bp, template_bp, user_template_bp, user_style_template_bp, export_bp, file_bp, style_bp, template_assets_bp, page_template_bp, template_mode_bp
 
 
@@ -154,6 +155,7 @@ def create_app():
     app.register_blueprint(public_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(storage_bp)
     app.register_blueprint(project_bp)
     app.register_blueprint(page_bp)
     app.register_blueprint(template_bp)
@@ -236,12 +238,13 @@ def create_app():
         if not is_auth_enforced():
             return None
 
-        # Public allow-list
+        # Public allow-list (storage presign performs per-purpose auth internally)
         if (
             path in ('/', '/health')
             or path.startswith('/api/public/')
             or path.startswith('/api/auth/')
             or path.startswith('/api/admin/auth/')
+            or path.startswith('/api/storage/')
             or path.startswith('/api/access-code/')
             or path.startswith('/files/avatars/')
             or path.startswith('/files/brand/')
@@ -546,21 +549,23 @@ def _reconcile_orphaned_tasks_on_startup() -> None:
 
 
 def _cleanup_expired_template_pdfs_on_startup() -> None:
-    """删除超过保留期的模板 PDF（规格 §4.3）。
-
-    与 orphaned-task 对账一样只在真正启动入口调用：不引入 Celery/cron，
-    配合 upload-pdf 上的顺带扫描即可覆盖长期运行的进程。
-    """
+    """删除超过保留期的模板 PDF（规格 §4.3）以及超过 14 天保留期的过期课件与文件。"""
     try:
         from services.file_service import FileService, maybe_cleanup_expired_template_pdfs
+        from services.retention_cleanup_service import (
+            cleanup_expired_resources,
+            start_retention_cleanup_daemon,
+        )
         with app.app_context():
             maybe_cleanup_expired_template_pdfs(
                 FileService(app.config['UPLOAD_FOLDER']),
                 force=True,
             )
+            cleanup_expired_resources(app, force=False)
+        start_retention_cleanup_daemon(app)
     except Exception as cleanup_error:  # pragma: no cover - never block startup
         logging.getLogger(__name__).warning(
-            f"Expired template PDF cleanup failed: {cleanup_error}"
+            f"Expired resource cleanup failed: {cleanup_error}"
         )
 
 

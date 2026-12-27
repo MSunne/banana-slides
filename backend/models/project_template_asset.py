@@ -47,12 +47,26 @@ class ProjectTemplateAsset(db.Model):
     )
 
     def get_image_url(self) -> str:
-        filename = Path(self.image_path).name if self.image_path else None
-        if not filename:
+        if not self.image_path:
             return None
-        return f'/files/{self.project_id}/template-assets/{self.id}/{filename}'
+        from services.storage_service import get_storage_service
+
+        filename = Path(self.image_path).name
+        return get_storage_service().resolve_url(
+            self.image_path,
+            fallback_local_url=f'/files/{self.project_id}/template-assets/{self.id}/{filename}',
+        )
 
     def get_thumb_url(self) -> str:
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        if is_qiniu_ref(self.thumb_path or self.image_path):
+            return get_storage_service().resolve_url(
+                self.thumb_path or self.image_path,
+                thumbnail_width=480,
+                quality=85,
+                image_format='jpg',
+            )
         if not self.thumb_path:
             return None
         filename = Path(self.thumb_path).name

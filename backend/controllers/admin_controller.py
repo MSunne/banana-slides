@@ -26,7 +26,11 @@ from models import (
     Teacher,
     TeacherUsageLog,
 )
-from models.platform_settings import SMS_PROVIDER_DEFAULTS
+from models.platform_settings import (
+    ALLOWED_EXPORT_EXTRACTOR_METHODS,
+    ALLOWED_EXPORT_INPAINT_METHODS,
+    SMS_PROVIDER_DEFAULTS,
+)
 from models.teacher import (
     TEACHER_STATUS_APPROVED,
     TEACHER_STATUS_DISABLED,
@@ -566,6 +570,12 @@ def update_platform_settings():
         "footer_copyright",
         "icp_number",
         "contact_info",
+        "qiniu_endpoint",
+        "qiniu_upload_url",
+        "qiniu_public_domain",
+        "qiniu_access_key",
+        "qiniu_bucket",
+        "qiniu_prefix",
         "sms_access_key_id",
         "sms_sign_name",
         "sms_template_code",
@@ -582,12 +592,39 @@ def update_platform_settings():
     for f in str_fields:
         if f in data:
             val = str(data[f] or "").strip()
-            if f in ("brand_name", "brand_subtitle", "brand_tagline", "footer_copyright", "terms_version"):
+            if f == "qiniu_prefix":
+                val = val.strip("/")
+                ps.qiniu_prefix = val
+            elif f in ("brand_name", "brand_subtitle", "brand_tagline", "footer_copyright", "terms_version"):
                 if val:
                     setattr(ps, f, val)
+            elif f in ("qiniu_endpoint", "qiniu_public_domain", "qiniu_bucket"):
+                if val:
+                    setattr(ps, f, val.rstrip("/"))
             else:
                 setattr(ps, f, val or None)
             updated_keys.append(f)
+
+    if data.get("clear_qiniu_secret"):
+        ps.qiniu_secret_key = None
+        updated_keys.append("qiniu_secret_key_cleared")
+    elif "qiniu_secret_key" in data and str(data["qiniu_secret_key"] or "").strip():
+        ps.qiniu_secret_key = str(data["qiniu_secret_key"]).strip()
+        updated_keys.append("qiniu_secret_key")
+
+    if "storage_provider" in data:
+        sp = str(data["storage_provider"] or "").strip().lower()
+        if sp not in ("qiniu", "local"):
+            return bad_request("storage_provider 必须为 qiniu 或 local")
+        ps.storage_provider = sp
+        updated_keys.append("storage_provider")
+
+    if "qiniu_bucket_access" in data:
+        ba = str(data["qiniu_bucket_access"] or "").strip().lower()
+        if ba not in ("public", "private"):
+            return bad_request("qiniu_bucket_access 必须为 public 或 private")
+        ps.qiniu_bucket_access = ba
+        updated_keys.append("qiniu_bucket_access")
 
     # Secret field: only overwrite if non-empty, or explicitly cleared via clear_sms_secret
     if data.get("clear_sms_secret"):
@@ -611,6 +648,20 @@ def update_platform_settings():
         ps.auth_mode = mode
         updated_keys.append("auth_mode")
 
+    if "export_extractor_method" in data:
+        method = str(data["export_extractor_method"] or "").strip()
+        if method not in ALLOWED_EXPORT_EXTRACTOR_METHODS:
+            return bad_request("export_extractor_method 必须为 hybrid 或 mineru")
+        ps.export_extractor_method = method
+        updated_keys.append("export_extractor_method")
+
+    if "export_inpaint_method" in data:
+        method = str(data["export_inpaint_method"] or "").strip()
+        if method not in ALLOWED_EXPORT_INPAINT_METHODS:
+            return bad_request("export_inpaint_method 必须为 hybrid / generative / baidu")
+        ps.export_inpaint_method = method
+        updated_keys.append("export_inpaint_method")
+
     if "sms_extra_params_json" in data:
         raw_extra = str(data["sms_extra_params_json"] or "").strip()
         if raw_extra:
@@ -625,7 +676,15 @@ def update_platform_settings():
             ps.sms_extra_params_json = None
         updated_keys.append("sms_extra_params_json")
 
-    for bf in ("allow_registration", "teacher_auto_approve", "require_invite_code", "sms_enabled"):
+    for bf in (
+        "allow_registration",
+        "teacher_auto_approve",
+        "require_invite_code",
+        "sms_enabled",
+        "qiniu_use_https",
+        "enable_icon_subject_extraction",
+        "export_allow_partial",
+    ):
         if bf in data:
             setattr(ps, bf, bool(data[bf]))
             updated_keys.append(bf)
@@ -634,6 +693,7 @@ def update_platform_settings():
         ("default_daily_project_limit", 0, 10000),
         ("default_daily_image_limit", 0, 50000),
         ("default_total_project_limit", 0, 100000),
+        ("file_retention_days", 1, 365),
         ("sms_code_ttl_seconds", 60, 1800),
         ("sms_cooldown_seconds", 15, 600),
         ("sms_daily_limit_per_phone", 1, 200),
@@ -667,7 +727,25 @@ def update_platform_settings():
 @admin_bp.route("/platform-settings/logo", methods=["POST"])
 @require_admin
 def upload_brand_logo():
+    from services.storage_service import get_storage_service, to_qiniu_ref
+
     admin = get_current_admin()
+    storage = get_storage_service()
+    json_data = request.get_json(silent=True) or {}
+
+    if json_data.get("storage_key"):
+        try:
+            key = storage.validate_key_prefix(json_data["storage_key"], "brand")
+        except ValueError as exc:
+            return bad_request(str(exc))
+        ps = PlatformSettings.get_settings()
+        ps.brand_logo_url = to_qiniu_ref(key)
+        ps.updated_at = _utcnow_naive()
+        db.session.commit()
+        resolved = storage.resolve_url(ps.brand_logo_url)
+        record_admin_audit(admin, "upload_brand_logo", "platform_settings", "1", {"logo": ps.brand_logo_url})
+        return success_response({"brand_logo_url": resolved}, "品牌 Logo 已更新")
+
     if "logo" not in request.files:
         return bad_request("请选择要上传的 Logo 文件")
     f = request.files["logo"]
@@ -675,15 +753,14 @@ def upload_brand_logo():
     if ext not in ALLOWED_LOGO_EXTS:
         return bad_request("仅支持 PNG、JPG、WEBP、SVG 格式")
 
-    brand_dir = Path(current_app.config["UPLOAD_FOLDER"]) / "brand"
-    brand_dir.mkdir(parents=True, exist_ok=True)
     raw = f.read(5 * 1024 * 1024 + 1)
     if len(raw) > 5 * 1024 * 1024:
         return bad_request("Logo 文件不能超过 5MB")
 
     if ext == "svg":
         out_name = f"logo-{uuid.uuid4().hex[:10]}.svg"
-        (brand_dir / out_name).write_bytes(raw)
+        out_bytes = raw
+        mime = "image/svg+xml"
     else:
         try:
             img = Image.open(io.BytesIO(raw)).convert("RGBA")
@@ -691,14 +768,89 @@ def upload_brand_logo():
         except Exception:
             return bad_request("无法解析图片文件")
         out_name = f"logo-{uuid.uuid4().hex[:10]}.png"
-        img.save(str(brand_dir / out_name), format="PNG")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        out_bytes = buf.getvalue()
+        mime = "image/png"
 
     ps = PlatformSettings.get_settings()
-    ps.brand_logo_url = f"/files/brand/{out_name}"
+    if storage.is_qiniu_enabled:
+        key = storage.build_key("brand", out_name)
+        ref = storage.upload_bytes(key, out_bytes, filename=out_name, content_type=mime, delete_after_days=0)
+        ps.brand_logo_url = ref
+        resolved = storage.resolve_url(ref)
+    else:
+        brand_dir = Path(current_app.config["UPLOAD_FOLDER"]) / "brand"
+        brand_dir.mkdir(parents=True, exist_ok=True)
+        (brand_dir / out_name).write_bytes(out_bytes)
+        ps.brand_logo_url = f"/files/brand/{out_name}"
+        resolved = ps.brand_logo_url
+
     ps.updated_at = _utcnow_naive()
     db.session.commit()
     record_admin_audit(admin, "upload_brand_logo", "platform_settings", "1", {"logo": ps.brand_logo_url})
-    return success_response({"brand_logo_url": ps.brand_logo_url}, "品牌 Logo 已更新")
+    return success_response({"brand_logo_url": resolved}, "品牌 Logo 已更新")
+
+
+@admin_bp.route("/storage/test", methods=["POST"])
+@require_admin
+def admin_test_storage():
+    """Test Qiniu Cloud connectivity (upload probe -> CDN read -> auto delete)."""
+    from services.storage_service import (
+        StorageConfig,
+        StorageService,
+        _clean_prefix,
+        _normalize_domain,
+        get_storage_config,
+        infer_qiniu_upload_url,
+    )
+
+    admin = get_current_admin()
+    data = request.get_json(silent=True) or {}
+    override = data.get("config") if isinstance(data.get("config"), dict) else {}
+    base = get_storage_config()
+
+    endpoint = str(override.get("qiniu_endpoint") or base.endpoint).strip()
+    use_https = base.use_https if "qiniu_use_https" not in override else bool(override.get("qiniu_use_https"))
+    cfg = StorageConfig(
+        provider="qiniu",
+        endpoint=endpoint,
+        upload_url=infer_qiniu_upload_url(endpoint, override.get("qiniu_upload_url") or base.upload_url),
+        public_domain=_normalize_domain(override.get("qiniu_public_domain") or base.public_domain, use_https),
+        use_https=use_https,
+        access_key=str(override.get("qiniu_access_key") or base.access_key).strip(),
+        secret_key=str(override.get("qiniu_secret_key") or base.secret_key).strip(),
+        bucket=str(override.get("qiniu_bucket") or base.bucket).strip(),
+        prefix=_clean_prefix(
+            override["qiniu_prefix"] if "qiniu_prefix" in override else base.prefix
+        ),
+        bucket_access=str(override.get("qiniu_bucket_access") or base.bucket_access).strip().lower(),
+        retention_days=int(override.get("file_retention_days") or base.retention_days or 14),
+    )
+
+    result = StorageService(cfg).test_connection()
+    record_admin_audit(
+        admin,
+        "test_storage",
+        "storage",
+        cfg.bucket,
+        {"ok": result.get("ok"), "prefix": cfg.prefix, "domain": cfg.public_domain},
+    )
+    if result.get("ok"):
+        return success_response(result, result.get("message", "七牛云连通性测试通过"))
+    return error_response("STORAGE_TEST_FAILED", result.get("message", "七牛云连通性测试失败"), 400, extra={"diagnostic": result})
+
+
+@admin_bp.route("/storage/cleanup", methods=["POST"])
+@require_admin
+def admin_trigger_retention_cleanup():
+    """Manually run one 14-day retention cleanup sweep."""
+    from services.retention_cleanup_service import cleanup_expired_resources
+
+    admin = get_current_admin()
+    stats = cleanup_expired_resources(current_app._get_current_object(), force=True)
+    record_admin_audit(admin, "retention_cleanup", "storage", "expired", stats)
+    return success_response(stats, "过期文件与项目清扫完成")
 
 
 @admin_bp.route("/sms/test", methods=["POST"])

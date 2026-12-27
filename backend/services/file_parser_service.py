@@ -224,17 +224,23 @@ class FileParserService:
             logger.info("File parsed successfully.")
             
             # Step 4: Enhance markdown with image captions
+            failed_count = 0
+            final_content = markdown_content
             if markdown_content and enhance_captions and self._can_generate_captions():
                 logger.info("Step 4/4: Enhancing markdown with image captions...")
-                enhanced_content, failed_count = self._enhance_markdown_with_captions(markdown_content)
+                final_content, failed_count = self._enhance_markdown_with_captions(markdown_content)
                 if failed_count > 0:
                     logger.warning(f"Markdown enhanced with image captions, but {failed_count} images failed to generate captions.")
                 else:
                     logger.info("Markdown enhanced with image captions (all images succeeded).")
-                return batch_id, enhanced_content, extract_id, None, failed_count
             else:
                 logger.info("Skipping image caption enhancement (caption model unavailable).")
-                return batch_id, markdown_content, extract_id, None, 0
+
+            # Step 5: Publish extracted MinerU images to Qiniu Cloud (14-day TTL) and remove local copies
+            if final_content and extract_id:
+                final_content = self._publish_mineru_images_to_cloud(final_content, extract_id)
+
+            return batch_id, final_content, extract_id, None, failed_count
             
         except Exception as e:
             check()
@@ -802,3 +808,48 @@ class FileParserService:
         except Exception as e:
             logger.warning(f"Failed to generate caption for {image_url}: {str(e)}")
             return ""  # Return empty string on failure
+
+    def _publish_mineru_images_to_cloud(self, markdown_content: str, extract_id: str) -> str:
+        """Upload extracted MinerU images to Qiniu Cloud (14-day TTL) and rewrite markdown URLs."""
+        try:
+            from services.storage_service import get_storage_service
+            from utils.path_utils import find_mineru_file_with_prefix
+
+            storage = get_storage_service(str(self.upload_folder))
+            if not storage.is_qiniu_enabled:
+                return markdown_content
+
+            uploaded_map: dict[str, str] = {}
+            local_files_to_remove: list[Path] = []
+            pattern = re.compile(r'!\[(.*?)\]\(([^\)]+)\)')
+
+            def _rewrite(match):
+                alt_text = match.group(1)
+                raw_url = match.group(2).strip()
+                if not raw_url.startswith(f'/files/mineru/{extract_id}/'):
+                    return match.group(0)
+                if raw_url in uploaded_map:
+                    return f"![{alt_text}]({uploaded_map[raw_url]})"
+
+                img_path = find_mineru_file_with_prefix(raw_url, upload_folder=self.upload_folder)
+                if not img_path or not img_path.is_file():
+                    return match.group(0)
+
+                rel = raw_url[len(f'/files/mineru/{extract_id}/'):].lstrip('/')
+                key = storage.build_key('mineru', extract_id, rel)
+                ref = storage.upload_file(key, img_path, filename=img_path.name)
+                cdn_url = storage.build_public_url(ref)
+                uploaded_map[raw_url] = cdn_url
+                local_files_to_remove.append(img_path)
+                return f"![{alt_text}]({cdn_url})"
+
+            rewritten = pattern.sub(_rewrite, markdown_content)
+            for p in local_files_to_remove:
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return rewritten
+        except Exception as exc:
+            logger.warning("Failed to publish MinerU images to Qiniu: %s", exc)
+            return markdown_content

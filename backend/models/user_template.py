@@ -23,16 +23,35 @@ class UserTemplate(db.Model):
 
     def to_dict(self):
         """Convert to dictionary"""
-        # Use thumbnail for preview if available
-        if self.thumb_path:
-            thumb_url = f'/files/user-templates/{self.id}/{self.thumb_path.split("/")[-1]}'
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        storage = get_storage_service()
+        if is_qiniu_ref(self.file_path):
+            image_url = storage.resolve_url(self.file_path)
+            thumb_url = storage.resolve_url(
+                self.thumb_path or self.file_path,
+                thumbnail_width=600,
+                quality=80,
+                image_format='jpg',
+            )
         else:
-            thumb_url = None
+            image_url = storage.resolve_url(
+                self.file_path,
+                fallback_local_url=f'/files/user-templates/{self.id}/{self.file_path.split("/")[-1]}',
+            )
+            thumb_url = (
+                storage.resolve_url(
+                    self.thumb_path,
+                    fallback_local_url=f'/files/user-templates/{self.id}/{self.thumb_path.split("/")[-1]}',
+                )
+                if self.thumb_path
+                else None
+            )
 
         return {
             'template_id': self.id,
             'name': self.name,
-            'template_image_url': f'/files/user-templates/{self.id}/{self.file_path.split("/")[-1]}',
+            'template_image_url': image_url,
             'thumb_url': thumb_url,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,

@@ -21,6 +21,8 @@ export { BrandMark, BrandLockup } from './BrandMark';
 export { TeacherAvatar, PRESET_AVATAR_STYLES } from './TeacherAvatar';
 export { AppHeader } from './AppHeader';
 export { TeacherGuard } from './TeacherGuard';
+export { QuotaExceededModal } from './QuotaExceededModal';
+export { RetentionNoticeBanner, computeRetentionMeta, formatRetentionLabel } from './RetentionNoticeBanner';
 export { Markdown } from './Markdown';
 export { AiRefineInput } from './AiRefineInput';
 export { ShimmerOverlay } from './ShimmerOverlay';

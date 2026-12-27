@@ -129,7 +129,7 @@ const detailI18n = {
     }
   }
 };
-import { Button, Loading, useToast, useConfirm, AiRefineInput, FilePreviewModal, ReferenceFileList, MaterialSelector, ImportMarkdownModal, BrandMark } from '@/components/shared';
+import { Button, Loading, useToast, useConfirm, AiRefineInput, FilePreviewModal, ReferenceFileList, MaterialSelector, ImportMarkdownModal, BrandMark, RetentionNoticeBanner } from '@/components/shared';
 import { DescriptionCard } from '@/components/preview/DescriptionCard';
 import { useProjectStore } from '@/store/useProjectStore';
 import { refineDescriptions, getTaskStatus, addPages, updateProject } from '@/api/endpoints';
@@ -984,6 +984,13 @@ export const DetailEditor: React.FC = () => {
           </div>
         </div>
         )}
+        <RetentionNoticeBanner
+          variant="inline"
+          expiresAt={currentProject.expires_at}
+          createdAt={currentProject.created_at}
+          retentionDays={currentProject.retention_days}
+          className="mt-2.5"
+        />
       </div>
 
       {/* 主内容区 */}

@@ -208,38 +208,54 @@ def list_template_assets(project_id: str):
 
 @template_assets_bp.route('/<project_id>/template-assets', methods=['POST'])
 def upload_template_asset(project_id: str):
-    """Upload a single template image.
+    """Upload or register a direct-uploaded single template image."""
+    from services.storage_service import get_storage_service, to_qiniu_ref
 
-    Form: image=@file.png, user_label=...(optional)
-    Query: bind_to_page=<page_id>(optional, PRD §10.3)
-    """
     project, err = _project_or_404(project_id)
     if err:
         return err
 
-    if 'image' not in request.files:
-        return bad_request("Field 'image' is required")
-    file = request.files['image']
-    if not file.filename:
-        return bad_request('No file selected')
-    if not allowed_file(file.filename, current_app.config['ALLOWED_EXTENSIONS']):
-        return bad_request('Invalid file type. Allowed: png, jpg, jpeg, gif, webp')
-
-    user_label = (request.form.get('user_label') or '').strip() or None
     bind_to_page = request.args.get('bind_to_page')
+    page = None
     if bind_to_page:
         page = Page.query.filter_by(id=bind_to_page, project_id=project_id).first()
         if not page:
             return bad_request("bind_to_page does not belong to this project")
 
     asset_id = str(uuid.uuid4())
-    file_service = FileService(current_app.config['UPLOAD_FOLDER'])
-    try:
-        image_path, thumb_path = file_service.save_template_asset(
-            file, project_id, asset_id
-        )
-    except ValueError as exc:
-        return bad_request(str(exc))
+    file_size = None
+
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        raw_key = (body.get('storage_key') or '').strip()
+        if not raw_key:
+            return bad_request("storage_key is required")
+        storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+        try:
+            validated_key = storage.validate_key_prefix(raw_key, f"projects/{project_id}/template-assets")
+        except ValueError as exc:
+            return bad_request(str(exc))
+        image_path = to_qiniu_ref(validated_key)
+        thumb_path = image_path
+        user_label = (body.get('user_label') or '').strip() or None
+        file_size = int(body.get('file_size') or 0) or None
+    else:
+        if 'image' not in request.files:
+            return bad_request("Field 'image' is required")
+        file = request.files['image']
+        if not file.filename:
+            return bad_request('No file selected')
+        if not allowed_file(file.filename, current_app.config['ALLOWED_EXTENSIONS']):
+            return bad_request('Invalid file type. Allowed: png, jpg, jpeg, gif, webp')
+
+        user_label = (request.form.get('user_label') or '').strip() or None
+        file_service = FileService(current_app.config['UPLOAD_FOLDER'])
+        try:
+            image_path, thumb_path = file_service.save_template_asset(
+                file, project_id, asset_id
+            )
+        except ValueError as exc:
+            return bad_request(str(exc))
 
     sort_order = (
         db.session.query(db.func.coalesce(db.func.max(ProjectTemplateAsset.sort_order), -1))
@@ -251,6 +267,7 @@ def upload_template_asset(project_id: str):
         project_id=project_id,
         image_path=image_path,
         thumb_path=thumb_path,
+        file_size=file_size,
         source='upload',
         analysis_status='pending',
         user_label=user_label,
@@ -278,23 +295,36 @@ def upload_template_asset(project_id: str):
     '/<project_id>/template-assets/upload-pdf', methods=['POST']
 )
 def upload_template_pdf(project_id: str):
-    """Upload a PDF and asynchronously split it into per-page assets."""
+    """Upload or register a direct-uploaded PDF and asynchronously split it into per-page assets."""
+    from services.storage_service import get_storage_service
+
     project, err = _project_or_404(project_id)
     if err:
         return err
 
-    if 'pdf' not in request.files:
-        return bad_request("Field 'pdf' is required")
-    file = request.files['pdf']
-    if not file.filename:
-        return bad_request('No file selected')
-
     file_service = FileService(current_app.config['UPLOAD_FOLDER'])
-    # Opportunistic TTL sweep for retained template PDFs (spec §4.3).
     maybe_cleanup_expired_template_pdfs(file_service)
 
-    # Create the task first so the PDF can be saved under template-pdf/<task_id>.pdf
-    # (source_pdf_id == original upload task id).
+    is_direct = request.is_json
+    raw_key = None
+    file = None
+    if is_direct:
+        body = request.get_json(silent=True) or {}
+        raw_key = (body.get('storage_key') or '').strip()
+        if not raw_key:
+            return bad_request("storage_key is required")
+        storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+        try:
+            raw_key = storage.validate_key_prefix(raw_key, f"projects/{project_id}/template-pdf")
+        except ValueError as exc:
+            return bad_request(str(exc))
+    else:
+        if 'pdf' not in request.files:
+            return bad_request("Field 'pdf' is required")
+        file = request.files['pdf']
+        if not file.filename:
+            return bad_request('No file selected')
+
     task = Task(
         project_id=project_id,
         task_type=TASK_SPLIT_TEMPLATE_PDF,
@@ -306,7 +336,17 @@ def upload_template_pdf(project_id: str):
     db.session.commit()
 
     try:
-        pdf_relpath = file_service.save_template_pdf(file, project_id, task.id)
+        if is_direct:
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+            dest = file_service.get_template_pdf_abs_path(project_id, task.id)
+            storage.download_to_path(f"qiniu://{raw_key}", dest)
+            with open(dest, 'rb') as fh:
+                if fh.read(4) != b'%PDF':
+                    dest.unlink(missing_ok=True)
+                    raise ValueError("Uploaded file is not a valid PDF")
+            pdf_relpath = dest.relative_to(file_service.upload_folder).as_posix()
+        else:
+            pdf_relpath = file_service.save_template_pdf(file, project_id, task.id)
     except Exception as exc:
         task.status = 'FAILED'
         task.error_message = str(exc)
@@ -456,9 +496,17 @@ def delete_template_asset(project_id: str, asset_id: str):
     # Commit the DB delete before touching the filesystem: if the commit fails
     # we keep both row and files, rather than orphaning a row whose images are
     # already gone.
+    asset_image_path = asset.image_path
+    asset_thumb_path = asset.thumb_path
     db.session.delete(asset)
     db.session.commit()
 
+    from services.storage_service import get_storage_service, is_qiniu_ref
+
+    if is_qiniu_ref(asset_image_path) or is_qiniu_ref(asset_thumb_path):
+        get_storage_service(current_app.config['UPLOAD_FOLDER']).delete_keys(
+            [asset_image_path, asset_thumb_path]
+        )
     FileService(current_app.config['UPLOAD_FOLDER']).delete_template_asset(
         project_id, asset_id
     )
@@ -596,29 +644,48 @@ def patch_template_mode(project_id: str):
     '/<project_id>/template-mode/single-with-upload', methods=['POST']
 )
 def template_mode_single_with_upload(project_id: str):
-    """Multi → single while uploading a brand-new unified asset (multipart)."""
+    """Multi → single while uploading or registering a brand-new unified asset."""
+    from services.storage_service import get_storage_service, to_qiniu_ref
+
     project, err = _project_or_404(project_id)
     if err:
         return err
 
-    if 'image' not in request.files:
-        return bad_request("Field 'image' is required")
-    file = request.files['image']
-    if not file.filename:
-        return bad_request('No file selected')
-    if not allowed_file(file.filename, current_app.config['ALLOWED_EXTENSIONS']):
-        return bad_request('Invalid file type. Allowed: png, jpg, jpeg, gif, webp')
-
-    unified_style_text = (request.form.get('unified_style_text') or '').strip() or None
-
     asset_id = str(uuid.uuid4())
-    file_service = FileService(current_app.config['UPLOAD_FOLDER'])
-    try:
-        image_path, thumb_path = file_service.save_template_asset(
-            file, project_id, asset_id
-        )
-    except ValueError as exc:
-        return bad_request(str(exc))
+    file_size = None
+
+    if request.is_json:
+        body = request.get_json(silent=True) or {}
+        raw_key = (body.get('storage_key') or '').strip()
+        if not raw_key:
+            return bad_request("storage_key is required")
+        storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+        try:
+            validated_key = storage.validate_key_prefix(raw_key, f"projects/{project_id}/template-assets")
+        except ValueError as exc:
+            return bad_request(str(exc))
+        image_path = to_qiniu_ref(validated_key)
+        thumb_path = image_path
+        unified_style_text = (body.get('unified_style_text') or '').strip() or None
+        file_size = int(body.get('file_size') or 0) or None
+    else:
+        if 'image' not in request.files:
+            return bad_request("Field 'image' is required")
+        file = request.files['image']
+        if not file.filename:
+            return bad_request('No file selected')
+        if not allowed_file(file.filename, current_app.config['ALLOWED_EXTENSIONS']):
+            return bad_request('Invalid file type. Allowed: png, jpg, jpeg, gif, webp')
+
+        unified_style_text = (request.form.get('unified_style_text') or '').strip() or None
+
+        file_service = FileService(current_app.config['UPLOAD_FOLDER'])
+        try:
+            image_path, thumb_path = file_service.save_template_asset(
+                file, project_id, asset_id
+            )
+        except ValueError as exc:
+            return bad_request(str(exc))
 
     sort_order = (
         db.session.query(db.func.coalesce(db.func.max(ProjectTemplateAsset.sort_order), -1))
@@ -630,6 +697,7 @@ def template_mode_single_with_upload(project_id: str):
         project_id=project_id,
         image_path=image_path,
         thumb_path=thumb_path,
+        file_size=file_size,
         source='upload',
         analysis_status='pending',
         sort_order=sort_order,

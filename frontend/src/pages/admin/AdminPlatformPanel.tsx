@@ -73,7 +73,7 @@ export const AdminPlatformPanel: React.FC<AdminPlatformPanelProps> = ({ onNotify
         allow_registration: form.allow_registration,
         teacher_auto_approve: form.teacher_auto_approve,
         require_invite_code: form.require_invite_code,
-        default_daily_project_limit: Number(form.default_daily_project_limit ?? 10),
+        default_daily_project_limit: Number(form.default_daily_project_limit ?? 3),
         default_daily_image_limit: Number(form.default_daily_image_limit ?? 80),
         default_total_project_limit: Number(form.default_total_project_limit ?? 0),
         terms_version: form.terms_version,
@@ -235,7 +235,8 @@ export const AdminPlatformPanel: React.FC<AdminPlatformPanelProps> = ({ onNotify
             />
             <Input
               label="管理员联系方式（选填）"
-              placeholder="如：教研支持微信 / 邮箱"
+              placeholder="如：教研支持微信 / 邮箱 / 电话"
+              hint="会展示在页脚、账号停用提示及教师超出每日限额的「联系我们」弹窗中"
               value={form.contact_info || ''}
               onChange={(e) => setForm((f) => ({ ...f, contact_info: e.target.value }))}
             />
@@ -295,8 +296,8 @@ export const AdminPlatformPanel: React.FC<AdminPlatformPanelProps> = ({ onNotify
               label="每人每日新建课件上限"
               type="number"
               min={0}
-              hint="0 表示不限制"
-              value={form.default_daily_project_limit ?? 10}
+              hint="默认 3 份，0 表示不限制"
+              value={form.default_daily_project_limit ?? 3}
               onChange={(e) => setForm((f) => ({ ...f, default_daily_project_limit: Number(e.target.value) }))}
             />
             <Input

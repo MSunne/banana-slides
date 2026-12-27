@@ -129,6 +129,32 @@ apiClient.interceptors.request.use(
   }
 );
 
+export interface QuotaExceededDetail {
+  message: string;
+  action_type?: string;
+  contact_info?: string;
+  quota?: {
+    usage_date?: string;
+    today_projects?: number;
+    daily_project_limit?: number;
+    today_images?: number;
+    daily_image_limit?: number;
+    total_projects?: number;
+    total_project_limit?: number;
+  };
+}
+
+export const QUOTA_EXCEEDED_EVENT = 'lxx:quota-exceeded';
+
+export function emitQuotaExceeded(detail: QuotaExceededDetail): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<QuotaExceededDetail>(QUOTA_EXCEEDED_EVENT, { detail }));
+}
+
+export function isQuotaExceededError(error: any): boolean {
+  return error?.response?.status === 429 && error?.response?.data?.error?.code === 'QUOTA_EXCEEDED';
+}
+
 // 响应拦截器
 apiClient.interceptors.response.use(
   (response) => {
@@ -136,7 +162,8 @@ apiClient.interceptors.response.use(
   },
   (error) => {
     if (error.response) {
-      const code = error.response.data?.error?.code;
+      const errObj = error.response.data?.error;
+      const code = errObj?.code;
       const status = error.response.status;
       if (
         status === 401 ||
@@ -147,6 +174,16 @@ apiClient.interceptors.response.use(
         window.dispatchEvent(
           new CustomEvent('lxx:auth-event', { detail: { status, code, url: error.config?.url || '' } })
         );
+      }
+      if (status === 429 && code === 'QUOTA_EXCEEDED') {
+        emitQuotaExceeded({
+          message:
+            errObj?.message ||
+            '您今日制作 PPT 课件已超出每日限额，如需继续使用或提升额度，请与我们联系。',
+          action_type: errObj?.action_type,
+          contact_info: errObj?.contact_info,
+          quota: errObj?.quota,
+        });
       }
       const reqUrl = String(error.config?.url || '');
       const isExpectedAuthProbe = status === 401 && (reqUrl.includes('/api/auth/me') || reqUrl.includes('/api/admin/auth/me'));
@@ -170,8 +207,15 @@ export const getImageUrl = (path?: string, timestamp?: string | number): string 
     return normalizeClientSideUrl(path);
   }
 
-  // 如果已经是完整URL，直接返回
+  // 如果已经是完整URL，直接返回（带时间戳时正确拼接 ? 或 &）
   if (path.startsWith('http://') || path.startsWith('https://')) {
+    if (timestamp) {
+      const ts = typeof timestamp === 'string'
+        ? new Date(timestamp).getTime()
+        : timestamp;
+      const sep = path.includes('?') ? '&' : '?';
+      return `${path}${sep}v=${ts}`;
+    }
     return path;
   }
   // 使用相对路径（确保以 / 开头）
@@ -186,7 +230,8 @@ export const getImageUrl = (path?: string, timestamp?: string | number): string 
     const ts = typeof timestamp === 'string' 
       ? new Date(timestamp).getTime() 
       : timestamp;
-    url += `?v=${ts}`;
+    const sep = url.includes('?') ? '&' : '?';
+    url += `${sep}v=${ts}`;
   }
   
   return url;

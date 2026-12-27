@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, FileText, ChevronRight, Trash2 } from 'lucide-react';
 import { useT } from '@/hooks/useT';
-import { Card } from '@/components/shared';
+import { Card, RetentionNoticeBanner } from '@/components/shared';
 import { getProjectTitle, getFirstPageImage, formatDate, getStatusText, getStatusColor } from '@/utils/projectUtils';
 import type { Project } from '@/types';
 
@@ -130,6 +130,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               <Clock size={14} />
               {formatDate(project.updated_at || project.created_at)}
             </span>
+            <RetentionNoticeBanner
+              variant="badge"
+              expiresAt={project.expires_at}
+              createdAt={project.created_at}
+              retentionDays={project.retention_days}
+            />
           </div>
         </div>
         

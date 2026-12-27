@@ -90,12 +90,27 @@ class Page(db.Model):
 
     def to_dict(self, include_versions=False):
         """Convert to dictionary"""
-        # Use cached image for frontend display, fallback to original if no cache
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        storage = get_storage_service()
+        # Use cached image for frontend display, fallback to original if no cache.
+        # For Qiniu objects, apply live imageView2 resize/JPEG compression on CDN.
         display_image_path = self.cached_image_path or self.generated_image_path
         display_image_url = None
         if display_image_path:
-            filename = Path(display_image_path).name
-            display_image_url = f'/files/{self.project_id}/pages/{filename}'
+            if is_qiniu_ref(display_image_path):
+                display_image_url = storage.resolve_url(
+                    display_image_path,
+                    thumbnail_width=1920,
+                    quality=85,
+                    image_format='jpg',
+                )
+            else:
+                filename = Path(display_image_path).name
+                display_image_url = storage.resolve_url(
+                    display_image_path,
+                    fallback_local_url=f'/files/{self.project_id}/pages/{filename}',
+                )
 
         data = {
             'page_id': self.id,

@@ -9,7 +9,7 @@ from flask import current_app, request
 from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
-from models import db, Project, Page, Task, ExportRun
+from models import db, Project, Page, Task, ExportRun, PlatformSettings
 from utils import bad_request, not_found, error_response, success_response, get_filtered_pages
 from export_runtime.checkpoints import digest, file_hash
 from export_runtime.tasks import ACTIVE, PREFIX, runtime_root, workspace, owner_alive, reconcile
@@ -83,11 +83,12 @@ def create_export(project_id):
                     return bad_request('max_depth must be an integer between 1 and 5')
                 if type(workers) is not int or not 1 <= workers <= 16:
                     return bad_request('max_workers must be an integer between 1 and 16')
+                export_cfg = PlatformSettings.get_export_config()
                 options = {'export_mode': mode, 'max_depth': 1 if mode == 'simple' else depth,
-                           'max_workers': workers, 'allow_partial': bool(project.export_allow_partial),
-                           'export_extractor_method': project.export_extractor_method or 'hybrid',
-                           'export_inpaint_method': 'generative' if mode == 'simple' else (project.export_inpaint_method or 'hybrid'),
-                           'enable_icon_subject_extraction': project.enable_icon_subject_extraction is not False}
+                           'max_workers': workers, 'allow_partial': export_cfg['export_allow_partial'],
+                           'export_extractor_method': export_cfg['export_extractor_method'],
+                           'export_inpaint_method': 'generative' if mode == 'simple' else export_cfg['export_inpaint_method'],
+                           'enable_icon_subject_extraction': export_cfg['enable_icon_subject_extraction']}
                 filename = data.get('filename', 'presentation_editable.pptx')
                 if not isinstance(filename, str):
                     return bad_request('filename must be a string')

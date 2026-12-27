@@ -70,14 +70,14 @@ class ExportError(Exception):
     def _get_default_help_text(self, error_type: str) -> str:
         """根据错误类型返回默认帮助提示"""
         help_texts = {
-            'style_extraction': '样式提取失败可能是由于百度OCR API配置问题。请检查「项目设置 -> 导出设置」中的配置，或尝试切换到「MinerU提取」方法。',
+            'style_extraction': '样式提取失败可能是由于百度OCR API配置问题。请联系平台管理员在管理后台「全局导出设置」中检查配置，或尝试切换到「MinerU提取」方法。',
             'text_render': '文本渲染失败可能是由于字体或编码问题。请检查页面内容是否包含特殊字符。',
             'image_add': '图片添加失败可能是由于图片文件损坏或路径错误。请尝试重新生成该页面的图片。',
-            'inpaint': '背景修复失败可能是由于API配置问题。请检查「项目设置 -> 导出设置」中的背景图获取方法配置。',
-            'config': '配置错误。请检查「项目设置 -> 导出设置」中的相关配置。',
+            'inpaint': '背景修复失败可能是由于API配置问题。请联系平台管理员在管理后台「全局导出设置」中检查背景图获取方法配置。',
+            'config': '配置错误。请联系平台管理员在管理后台「全局导出设置」中检查相关配置。',
             'service': '服务不可用。请稍后重试或联系管理员。',
         }
-        return help_texts.get(error_type, '如果问题持续出现，可以在「项目设置 -> 导出设置」中开启「返回半成品」选项以跳过错误继续导出。')
+        return help_texts.get(error_type, '如果问题持续出现，请联系平台管理员在管理后台「全局导出设置」中开启「允许返回半成品」选项以跳过错误继续导出。')
 
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典格式"""
@@ -489,7 +489,7 @@ class ExportService:
             help_text = (
                 '图片识别服务在文本样式提取阶段暂时没有稳定响应。请稍后重试；'
                 '如果反复出现，请检查网络、代理及 image caption provider 状态。'
-                '若只想先拿到可编辑结果，也可以在「项目设置 -> 导出设置」中开启「返回半成品」。'
+                '若只想先拿到可编辑结果，也可以联系平台管理员在管理后台「全局导出设置」中开启「允许返回半成品」。'
             )
         elif reason in {'invalid_response', 'incomplete_response'}:
             help_text = (
@@ -499,7 +499,7 @@ class ExportService:
         else:
             help_text = (
                 '文本样式提取依赖视觉模型分析文本截图。请检查 image caption provider、模型名与 API 权限；'
-                '如果只想先拿到可编辑结果，也可以在「项目设置 -> 导出设置」中开启「返回半成品」。'
+                '如果只想先拿到可编辑结果，也可以联系平台管理员在管理后台「全局导出设置」中开启「允许返回半成品」。'
             )
 
         return ExportError(
@@ -533,7 +533,7 @@ class ExportService:
         else:
             help_text = (
                 '请根据失败阶段检查对应服务后重试。如果只想先拿到可编辑结果，'
-                '可以在「项目设置 -> 导出设置」中开启「返回半成品」。'
+                '可以联系平台管理员在管理后台「全局导出设置」中开启「允许返回半成品」。'
             )
         return ExportError(
             message=f"可编辑导出在“{stage or '导出'}”阶段失败：{summary}",

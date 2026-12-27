@@ -1130,11 +1130,22 @@ class AIService:
             # 只关闭此方法打开的图片，不关闭调用方传入的 PIL Image 对象
             owned_images = []
 
-            # 添加主参考图片（如果提供了路径）
+            # 添加主参考图片（如果提供了路径或云端引用）
             if ref_image_path:
-                if not os.path.exists(ref_image_path):
-                    raise FileNotFoundError(f"Reference image not found: {ref_image_path}")
-                main_ref_image = Image.open(ref_image_path)
+                if isinstance(ref_image_path, str) and ref_image_path.startswith('qiniu://'):
+                    from services.storage_service import get_storage_service
+                    resolved_url = get_storage_service().build_public_url(ref_image_path)
+                    main_ref_image = self.download_image_from_url(resolved_url)
+                    if main_ref_image is None:
+                        raise FileNotFoundError(f"Failed to download reference image from Qiniu: {ref_image_path}")
+                elif isinstance(ref_image_path, str) and (ref_image_path.startswith('http://') or ref_image_path.startswith('https://')):
+                    main_ref_image = self.download_image_from_url(ref_image_path)
+                    if main_ref_image is None:
+                        raise FileNotFoundError(f"Failed to download reference image from URL: {ref_image_path}")
+                else:
+                    if not os.path.exists(ref_image_path):
+                        raise FileNotFoundError(f"Reference image not found: {ref_image_path}")
+                    main_ref_image = Image.open(ref_image_path)
                 ref_images.append(main_ref_image)
                 owned_images.append(main_ref_image)
 
@@ -1151,6 +1162,15 @@ class AIService:
                             opened = Image.open(ref_img)
                             ref_images.append(opened)
                             owned_images.append(opened)
+                        elif ref_img.startswith('qiniu://'):
+                            from services.storage_service import get_storage_service
+                            resolved_url = get_storage_service().build_public_url(ref_img)
+                            downloaded_img = self.download_image_from_url(resolved_url)
+                            if downloaded_img:
+                                ref_images.append(downloaded_img)
+                                owned_images.append(downloaded_img)
+                            else:
+                                logger.warning(f"Failed to download image from Qiniu ref: {ref_img}, skipping...")
                         elif ref_img.startswith('http://') or ref_img.startswith('https://'):
                             # URL，需要下载
                             downloaded_img = self.download_image_from_url(ref_img)
@@ -1249,6 +1269,12 @@ class AIService:
         if mask_image is not None:
             if additional_ref_images:
                 raise ValueError("Masked editing accepts one source image")
+            if isinstance(current_image_path, str) and current_image_path.startswith('qiniu://'):
+                from services.storage_service import get_storage_service
+                with get_storage_service().materialize_local(current_image_path, suffix='.png') as local_src:
+                    with Image.open(local_src) as source:
+                        return self.image_provider.edit_image_with_mask(
+                            edit_instruction, source, mask_image, aspect_ratio, resolution)
             with Image.open(current_image_path) as source:
                 return self.image_provider.edit_image_with_mask(
                     edit_instruction, source, mask_image, aspect_ratio, resolution)

@@ -74,8 +74,28 @@ def _validate_invite_code(raw_code: str):
     return invite, None
 
 
+def _is_allowed_avatar_value(avatar: str) -> bool:
+    if avatar in PRESET_AVATAR_IDS or avatar.startswith("/files/avatars/"):
+        return True
+    from services.storage_service import get_storage_service, is_http_url, is_qiniu_ref
+
+    if is_qiniu_ref(avatar):
+        try:
+            get_storage_service().validate_key_prefix(avatar, "avatars")
+            return True
+        except ValueError:
+            return False
+    if is_http_url(avatar):
+        domain = get_storage_service().config.public_domain.rstrip("/")
+        if domain and avatar.startswith(f"{domain}/"):
+            return True
+    return False
+
+
 def _save_avatar_image(file_storage) -> str:
-    """Validate, center-crop, resize to 256x256 WebP, and save under uploads/avatars/."""
+    """Validate, center-crop, resize to 256x256 WebP, and save to Qiniu (permanent) or local."""
+    from services.storage_service import get_storage_service
+
     filename = file_storage.filename or ""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext not in ALLOWED_AVATAR_EXTS:
@@ -99,9 +119,23 @@ def _save_avatar_image(file_storage) -> str:
     top = (h - side) // 2
     img = img.crop((left, top, left + side, top + side)).resize((256, 256), Image.Resampling.LANCZOS)
 
+    out_name = f"{uuid.uuid4().hex}.webp"
+    storage = get_storage_service()
+    if storage.is_qiniu_enabled:
+        buf = io.BytesIO()
+        img.save(buf, format="WEBP", quality=88)
+        key = storage.build_key("avatars", out_name)
+        ref = storage.upload_bytes(
+            key,
+            buf.getvalue(),
+            filename=out_name,
+            content_type="image/webp",
+            delete_after_days=0,
+        )
+        return storage.resolve_url(ref)
+
     avatar_dir = Path(current_app.config["UPLOAD_FOLDER"]) / "avatars"
     avatar_dir.mkdir(parents=True, exist_ok=True)
-    out_name = f"{uuid.uuid4().hex}.webp"
     out_path = avatar_dir / out_name
     img.save(str(out_path), format="WEBP", quality=88)
     return f"/files/avatars/{out_name}"
@@ -151,7 +185,27 @@ def auth_send_sms():
 
 @auth_bp.route("/avatar-upload", methods=["POST"])
 def upload_onboarding_avatar():
-    """Upload teacher avatar before or after onboarding."""
+    """Upload or register a direct-uploaded teacher avatar before or after onboarding."""
+    from services.storage_service import get_storage_service, to_qiniu_ref
+
+    json_data = request.get_json(silent=True) or {}
+    if json_data.get("storage_key"):
+        storage = get_storage_service()
+        try:
+            key = storage.validate_key_prefix(json_data["storage_key"], "avatars")
+        except ValueError as exc:
+            return bad_request(str(exc))
+        ref = to_qiniu_ref(key)
+        avatar_url = storage.resolve_url(
+            ref,
+            thumbnail_width=256,
+            thumbnail_height=256,
+            thumbnail_mode=1,
+            quality=88,
+            image_format="webp",
+        )
+        return success_response({"avatar_url": avatar_url, "storage_ref": ref}, "头像上传成功")
+
     if "avatar" not in request.files:
         return bad_request("请选择要上传的头像图片")
     try:
@@ -192,7 +246,7 @@ def teacher_register():
     if not agreed_terms:
         return bad_request("请先阅读并同意《用户服务协议》和《个人信息与隐私保护政策》")
 
-    if avatar_url not in PRESET_AVATAR_IDS and not avatar_url.startswith("/files/avatars/"):
+    if not _is_allowed_avatar_value(avatar_url):
         avatar_url = "preset:warm-book"
 
     auth_mode = ps.effective_auth_mode()
@@ -344,7 +398,7 @@ def update_teacher_profile():
         teacher.subject = (data.get("subject") or "").strip()[:64] or None
     if "avatar_url" in data:
         avatar = (data.get("avatar_url") or "").strip()
-        if avatar in PRESET_AVATAR_IDS or avatar.startswith("/files/avatars/"):
+        if _is_allowed_avatar_value(avatar):
             teacher.avatar_url = avatar
     if data.get("new_password"):
         new_pw = str(data["new_password"]).strip()

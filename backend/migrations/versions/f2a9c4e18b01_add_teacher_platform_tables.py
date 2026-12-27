@@ -43,7 +43,7 @@ def upgrade():
             sa.Column("auth_mode", sa.String(length=32), nullable=False, server_default="password_only"),
             sa.Column("teacher_auto_approve", sa.Boolean(), nullable=False, server_default=sa.text("1")),
             sa.Column("require_invite_code", sa.Boolean(), nullable=False, server_default=sa.text("0")),
-            sa.Column("default_daily_project_limit", sa.Integer(), nullable=False, server_default="10"),
+            sa.Column("default_daily_project_limit", sa.Integer(), nullable=False, server_default="3"),
             sa.Column("default_daily_image_limit", sa.Integer(), nullable=False, server_default="80"),
             sa.Column("default_total_project_limit", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("sms_enabled", sa.Boolean(), nullable=False, server_default=sa.text("0")),

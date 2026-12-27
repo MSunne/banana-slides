@@ -1,8 +1,12 @@
 """
-File Service - handles all file operations
+File Service - handles all file operations (Qiniu Cloud default + local fallback)
 """
+import hashlib
+import io
 import logging
 import os
+import shutil
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -12,6 +16,12 @@ from flask import has_app_context
 from werkzeug.utils import secure_filename
 from PIL import Image
 from models import Project, Task, db
+from services.storage_service import (
+    extract_qiniu_key,
+    get_storage_service,
+    is_http_url,
+    is_qiniu_ref,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -82,6 +92,46 @@ class FileService:
         """Initialize file service"""
         self.upload_folder = Path(upload_folder)
         self.upload_folder.mkdir(exist_ok=True, parents=True)
+
+    def _storage(self):
+        return get_storage_service(str(self.upload_folder))
+
+    @staticmethod
+    def _encode_pil_image(image: Image.Image, image_format: str = 'PNG') -> tuple[bytes, str, str]:
+        fmt = (image_format or 'PNG').upper()
+        if fmt == 'JPG':
+            fmt = 'JPEG'
+        buf = io.BytesIO()
+        target = convert_image_to_rgb(image) if fmt == 'JPEG' else image
+        save_kwargs = {'quality': 90, 'optimize': True} if fmt == 'JPEG' else {}
+        target.save(buf, format=fmt, **save_kwargs)
+        ext = 'jpg' if fmt == 'JPEG' else fmt.lower()
+        mime = f'image/{"jpeg" if fmt == "JPEG" else ext}'
+        return buf.getvalue(), ext, mime
+
+    @staticmethod
+    def _materialize_remote_to_cache(ref_or_url: str, storage) -> str:
+        """Download a Qiniu/HTTP ref into a bounded temp cache dir for legacy callers."""
+        cache_dir = Path(tempfile.gettempdir()) / "lxx_remote_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        key = extract_qiniu_key(ref_or_url) or ref_or_url.split("?")[0]
+        ext = Path(key).suffix or ".bin"
+        digest = hashlib.sha1(ref_or_url.encode("utf-8")).hexdigest()[:24]
+        dest = cache_dir / f"{digest}{ext}"
+        if not dest.is_file():
+            tmp = cache_dir / f".{digest}.{uuid.uuid4().hex[:8]}.tmp"
+            storage.download_to_path(ref_or_url, tmp)
+            os.replace(tmp, dest)
+        # Opportunistic trim if cache grows past 200 files
+        try:
+            entries = sorted(cache_dir.glob("*"), key=lambda p: p.stat().st_mtime)
+            if len(entries) > 200:
+                for old in entries[:-120]:
+                    if old.is_file():
+                        old.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return str(dest)
     
     def _get_project_dir(self, project_id: str) -> Path:
         """Get project directory"""
@@ -157,167 +207,112 @@ class FileService:
     
     def save_template_image(self, file, project_id: str) -> str:
         """
-        Save template image file
-        
-        Args:
-            file: FileStorage object from Flask request
-            project_id: Project ID
-        
-        Returns:
-            Relative file path from upload folder
+        Save template image file (Qiniu Cloud when enabled, else local disk).
         """
-        template_dir = self._get_template_dir(project_id)
-        
-        # Secure filename and add unique suffix
-        original_filename = secure_filename(file.filename)
+        original_filename = secure_filename(file.filename or '')
         ext = original_filename.rsplit('.', 1)[1].lower() if '.' in original_filename else 'png'
+        storage = self._storage()
+
+        if storage.is_qiniu_enabled:
+            tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_tpl_'))
+            try:
+                tmp_path = tmp_dir / f"template.{ext}"
+                self._save_validated_image_upload(file, tmp_path)
+                key = storage.build_project_key(project_id, 'template', f"template.{ext}")
+                return storage.upload_file(key, tmp_path, filename=f"template.{ext}")
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        template_dir = self._get_template_dir(project_id)
         filename = f"template.{ext}"
-        
         filepath = template_dir / filename
         self._save_validated_image_upload(file, filepath)
-        
-        # Return relative path
         return filepath.relative_to(self.upload_folder).as_posix()
     
     def save_generated_image(self, image: Image.Image, project_id: str,
                            page_id: str, image_format: str = 'PNG',
                            version_number: int = None) -> str:
         """
-        Save generated image with version support
-
-        Args:
-            image: PIL Image object
-            project_id: Project ID
-            page_id: Page ID
-            image_format: Image format (PNG, JPEG, etc.)
-            version_number: Optional version number. If None, uses timestamp-based naming
-
-        Returns:
-            Relative file path from upload folder
+        Save generated image with version support (uploads directly to Qiniu when enabled).
         """
-        pages_dir = self._get_pages_dir(project_id)
-
-        # Use lowercase extension
+        storage = self._storage()
         ext = image_format.lower()
-
-        # Generate filename with version number or timestamp
         if version_number is not None:
             filename = f"{page_id}_v{version_number}.{ext}"
         else:
-            # Use timestamp for unique filename
-            import time
-            timestamp = int(time.time() * 1000)  # milliseconds
+            timestamp = int(time.time() * 1000)
             filename = f"{page_id}_{timestamp}.{ext}"
 
+        if storage.is_qiniu_enabled:
+            data, encoded_ext, mime = self._encode_pil_image(image, image_format)
+            cloud_filename = f"{page_id}_v{version_number}.{encoded_ext}" if version_number is not None else f"{page_id}_{int(time.time() * 1000)}.{encoded_ext}"
+            key = storage.build_project_key(project_id, 'pages', cloud_filename)
+            return storage.upload_bytes(key, data, filename=cloud_filename, content_type=mime)
+
+        pages_dir = self._get_pages_dir(project_id)
         filepath = pages_dir / filename
-
-        # Save image - format is determined by file extension or explicitly specified
-        # Some PIL Image objects may not support format parameter, so we use extension
         image.save(str(filepath))
-
-        # Return relative path
         return filepath.relative_to(self.upload_folder).as_posix()
 
     def get_cached_image_path(self, project_id: str, page_id: str, version_number: int) -> str:
-        """
-        Generate the relative path for a cached thumbnail image.
-
-        This method centralizes the path generation logic for cached images,
-        ensuring consistency across the codebase (DRY principle).
-
-        Args:
-            project_id: Project ID
-            page_id: Page ID
-            version_number: Version number
-
-        Returns:
-            Relative file path from upload folder (e.g., "project_id/pages/page_id_v1_thumb.jpg")
-        """
+        """Generate the relative path for a cached thumbnail image."""
         filename = f"{page_id}_v{version_number}_thumb.jpg"
         return f"{project_id}/pages/{filename}"
 
     def save_cached_image(self, image: Image.Image, project_id: str,
                          page_id: str, version_number: int,
-                         quality: int = 85, max_width: int = 1920) -> str:
+                         quality: int = 85, max_width: int = 1920) -> Optional[str]:
         """
-        Save compressed JPG thumbnail for faster frontend loading
-
-        Args:
-            image: PIL Image object
-            project_id: Project ID
-            page_id: Page ID
-            version_number: Version number
-            quality: JPEG quality (1-100), default 85
-            max_width: Maximum thumbnail width in pixels (default 1920)
-
-        Returns:
-            Relative file path from upload folder
+        Save compressed JPG thumbnail for faster frontend loading.
+        In Qiniu mode returns None because Qiniu CDN generates thumbnails on the fly via imageView2.
         """
+        if self._storage().is_qiniu_enabled:
+            return None
+
         pages_dir = self._get_pages_dir(project_id)
-
-        # Use centralized path generation
         relative_path = self.get_cached_image_path(project_id, page_id, version_number)
         filename = Path(relative_path).name
         filepath = pages_dir / filename
 
-        # Resize image if too large (for faster loading)
         image = resize_image_for_thumbnail(image, max_width)
-
-        # Convert to RGB using shared function
         image = convert_image_to_rgb(image)
-
-        # Save as compressed JPEG
         image.save(str(filepath), 'JPEG', quality=quality, optimize=True)
-
-        # Return relative path
         return relative_path
 
     def save_material_image(self, image: Image.Image, project_id: Optional[str],
                             image_format: str = 'PNG') -> str:
         """
-        Save standalone generated material image (not bound to a specific page)
-
-        Args:
-            image: PIL Image object
-            project_id: Project ID (None for global materials)
-            image_format: Image format (PNG, JPEG, etc.)
-
-        Returns:
-            Relative file path from upload folder
+        Save standalone generated material image (uploads directly to Qiniu when enabled).
         """
-        # Handle global materials (project_id is None)
+        storage = self._storage()
+        if storage.is_qiniu_enabled:
+            data, encoded_ext, mime = self._encode_pil_image(image, image_format)
+            filename = f"material_{int(time.time() * 1000)}.{encoded_ext}"
+            key = (
+                storage.build_project_key(project_id, 'materials', filename)
+                if project_id
+                else storage.build_key('materials', f"{uuid.uuid4().hex[:8]}_{filename}")
+            )
+            return storage.upload_bytes(key, data, filename=filename, content_type=mime)
+
         if project_id is None:
             materials_dir = self.upload_folder / "materials"
             materials_dir.mkdir(exist_ok=True, parents=True)
         else:
             materials_dir = self._get_materials_dir(project_id)
 
-        # Use lowercase extension
         ext = image_format.lower()
-
-        # Generate unique filename
-        import time
-        timestamp = int(time.time() * 1000)  # milliseconds
+        timestamp = int(time.time() * 1000)
         filename = f"material_{timestamp}.{ext}"
-
         filepath = materials_dir / filename
-
-        # Save image
         image.save(str(filepath))
-
-        # Return relative path
         return filepath.relative_to(self.upload_folder).as_posix()
     
     def delete_page_image_version(self, image_path: str) -> bool:
-        """
-        Delete a specific image version file and its cache
+        """Delete a specific image version file and its cache."""
+        if is_qiniu_ref(image_path):
+            return self._storage().delete_ref(image_path)
 
-        Args:
-            image_path: Relative path to the image file
-
-        Returns:
-            True if deleted successfully
-        """
         filepath = self.upload_folder / image_path.replace('\\', '/')
         deleted = False
 
@@ -325,8 +320,6 @@ class FileService:
             filepath.unlink()
             deleted = True
 
-        # Also delete corresponding cache file (_thumb.jpg)
-        # e.g., xxx_v1.png -> xxx_v1_thumb.jpg
         cache_filepath = filepath.parent / f"{filepath.stem}_thumb.jpg"
         if cache_filepath.exists() and cache_filepath.is_file():
             cache_filepath.unlink()
@@ -334,32 +327,17 @@ class FileService:
         return deleted
     
     def get_file_url(self, project_id: Optional[str], file_type: str, filename: str) -> str:
-        """
-        Generate file URL for frontend access
-        
-        Args:
-            project_id: Project ID (None for global materials)
-            file_type: 'template', 'pages', or 'materials'
-            filename: File name
-        
-        Returns:
-            URL path for file access
-        """
+        """Generate file URL for frontend access."""
+        if is_qiniu_ref(filename) or is_http_url(filename):
+            return self._storage().resolve_url(filename)
         if project_id is None:
-            # Global materials
             return f"/files/materials/{filename}"
         return f"/files/{project_id}/{file_type}/{filename}"
     
     def get_absolute_path(self, relative_path: str) -> str:
-        """
-        Get absolute file path from relative path
-        
-        Args:
-            relative_path: Relative path from upload folder
-        
-        Returns:
-            Absolute file path
-        """
+        """Get absolute local file path (downloads Qiniu/HTTP refs into temp cache on demand)."""
+        if is_qiniu_ref(relative_path) or is_http_url(relative_path):
+            return self._materialize_remote_to_cache(relative_path, self._storage())
         result = (self.upload_folder / relative_path.replace('\\', '/')).resolve()
         if not str(result).startswith(str(self.upload_folder.resolve())):
             raise ValueError(f"Path traversal detected: {relative_path}")
@@ -425,39 +403,29 @@ class FileService:
     
     def file_exists(self, relative_path: str) -> bool:
         """Check if file exists"""
+        if is_qiniu_ref(relative_path) or is_http_url(relative_path):
+            return True
         filepath = self.upload_folder / relative_path.replace('\\', '/')
         return filepath.exists() and filepath.is_file()
     
     def get_template_path(self, project_id: str) -> Optional[str]:
-        """
-        Get template file path for project
-        
-        Args:
-            project_id: Project ID
-        
-        Returns:
-            Absolute path to template file or None
-        """
-        
-        # 刷新数据库会话，确保获取最新数据
+        """Get readable local template file path for project."""
         db.session.expire_all()
         project = Project.query.get(project_id)
         if project and project.template_image_path:
-            # template_image_path 是相对路径，需要转换为绝对路径
+            if is_qiniu_ref(project.template_image_path) or is_http_url(project.template_image_path):
+                return self.get_absolute_path(project.template_image_path)
             template_path = self.upload_folder / project.template_image_path
             if template_path.exists() and template_path.is_file():
                 return str(template_path)
         
-        # 如果数据库中没有，回退到目录查找（兼容旧数据）
-        template_dir = self._get_template_dir(project_id)
+        template_dir = self.upload_folder / project_id / "template"
         if template_dir.exists():
-            # 按修改时间排序，返回最新的模板文件
             template_files = [
                 f for f in template_dir.iterdir() 
                 if f.is_file() and f.stem == 'template'
             ]
             if template_files:
-                # 返回修改时间最新的文件
                 latest_file = max(template_files, key=lambda f: f.stat().st_mtime)
                 return str(latest_file)
         
@@ -470,29 +438,27 @@ class FileService:
         return templates_dir
     
     def save_user_template(self, file, template_id: str) -> str:
-        """
-        Save user template image file
-        
-        Args:
-            file: FileStorage object from Flask request
-            template_id: Template ID
-        
-        Returns:
-            Relative file path from upload folder
-        """
+        """Save user template image file (Qiniu Cloud when enabled)."""
+        original_filename = secure_filename(file.filename or '')
+        ext = original_filename.rsplit('.', 1)[1].lower() if '.' in original_filename else 'png'
+        storage = self._storage()
+
+        if storage.is_qiniu_enabled:
+            tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_utpl_'))
+            try:
+                tmp_path = tmp_dir / f"template.{ext}"
+                self._save_validated_image_upload(file, tmp_path)
+                key = storage.build_key('user-templates', template_id, f"template.{ext}")
+                return storage.upload_file(key, tmp_path, filename=f"template.{ext}")
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
         templates_dir = self._get_user_templates_dir()
         template_dir = templates_dir / template_id
         template_dir.mkdir(exist_ok=True, parents=True)
-        
-        # Secure filename and preserve extension
-        original_filename = secure_filename(file.filename)
-        ext = original_filename.rsplit('.', 1)[1].lower() if '.' in original_filename else 'png'
         filename = f"template.{ext}"
-        
         filepath = template_dir / filename
         self._save_validated_image_upload(file, filepath)
-        
-        # Return relative path
         return filepath.relative_to(self.upload_folder).as_posix()
     
     def delete_user_template(self, template_id: str) -> bool:
@@ -524,20 +490,26 @@ class FileService:
         thumb.save(str(dest), 'JPEG', quality=quality, optimize=True)
 
     def save_template_asset(self, file, project_id: str, asset_id: str) -> tuple[str, str]:
-        """
-        Save a template asset upload: original (verified) + JPEG thumbnail.
-
-        Returns:
-            (image_path, thumb_path) — both relative to upload_folder.
-        """
-        asset_dir = self._get_template_asset_dir(project_id, asset_id)
-
+        """Save a template asset upload: original (verified) + thumbnail (CDN imageView2 in Qiniu mode)."""
         original_filename = secure_filename(file.filename or '')
         ext = original_filename.rsplit('.', 1)[1].lower() if '.' in original_filename else 'png'
         if ext == 'jpeg':
             ext = 'jpg'
-        original_dest = asset_dir / f"original.{ext}"
+        storage = self._storage()
 
+        if storage.is_qiniu_enabled:
+            tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_asset_'))
+            try:
+                tmp_path = tmp_dir / f"original.{ext}"
+                self._save_validated_image_upload(file, tmp_path)
+                key = storage.build_project_key(project_id, 'template-assets', f"{asset_id}.{ext}")
+                ref = storage.upload_file(key, tmp_path, filename=f"{asset_id}.{ext}")
+                return ref, ref
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        asset_dir = self._get_template_asset_dir(project_id, asset_id)
+        original_dest = asset_dir / f"original.{ext}"
         self._save_validated_image_upload(file, original_dest)
 
         thumb_dest = asset_dir / "thumb.jpg"
@@ -550,19 +522,22 @@ class FileService:
 
     def save_template_asset_from_path(self, src_path: str, project_id: str,
                                       asset_id: str) -> tuple[str, str]:
-        """
-        Copy an existing local image into the template-assets dir as `original.<ext>`
-        and generate a thumbnail. Used by the PDF-split pipeline.
-        """
-        import shutil
+        """Copy/upload an existing local image into template-assets (Qiniu Cloud when enabled)."""
         src = Path(src_path)
         if not src.exists() or not src.is_file():
             raise ValueError(f"Source image does not exist: {src_path}")
 
-        asset_dir = self._get_template_asset_dir(project_id, asset_id)
         ext = src.suffix.lstrip('.').lower() or 'png'
         if ext == 'jpeg':
             ext = 'jpg'
+        storage = self._storage()
+
+        if storage.is_qiniu_enabled:
+            key = storage.build_project_key(project_id, 'template-assets', f"{asset_id}.{ext}")
+            ref = storage.upload_file(key, src, filename=f"{asset_id}.{ext}")
+            return ref, ref
+
+        asset_dir = self._get_template_asset_dir(project_id, asset_id)
         original_dest = asset_dir / f"original.{ext}"
         shutil.copyfile(str(src), str(original_dest))
 
@@ -771,18 +746,9 @@ class FileService:
 
     def save_user_template_thumbnail(self, template_id: str, original_path: str,
                                       quality: int = 80, max_width: int = 600) -> Optional[str]:
-        """
-        Generate and save thumbnail for user template
-
-        Args:
-            template_id: Template ID
-            original_path: Relative path to original template image
-            quality: JPEG quality (1-100), default 80
-            max_width: Maximum thumbnail width in pixels (default 600)
-
-        Returns:
-            Relative file path to thumbnail, or None if failed
-        """
+        """Generate and save thumbnail for user template (uses Qiniu imageView2 in cloud mode)."""
+        if is_qiniu_ref(original_path):
+            return original_path
         try:
             # Get full path to original image
             original_full_path = self.upload_folder / original_path.replace('\\', '/')

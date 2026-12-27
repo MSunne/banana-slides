@@ -676,7 +676,10 @@ class TestExportVideoRoute:
 
     def _create_project_with_image_page(self, app, allow_partial: bool):
         from PIL import Image
-        from models import db, Project, Page
+        from models import db, PlatformSettings, Project, Page
+
+        ps = PlatformSettings.get_settings()
+        ps.export_allow_partial = allow_partial
 
         project = Project(
             idea_prompt='视频导出测试',

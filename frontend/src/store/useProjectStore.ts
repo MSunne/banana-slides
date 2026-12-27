@@ -7,7 +7,7 @@ import {
   normalizeErrorMessage,
 } from '@/utils';
 import { devLog } from '@/utils/logger';
-import { triggerDownload } from '@/api/client';
+import { isQuotaExceededError, triggerDownload } from '@/api/client';
 import { getT } from '@/utils/i18nHelper';
 
 const storeI18n = {
@@ -362,7 +362,10 @@ export const useProjectStore = create<ProjectState>((set, get) => {
         localStorage.setItem('currentProjectId', project.id!);
       }
     } catch (error: any) {
-      set({ error: normalizeErrorMessage(error.message || t('store.createFailed')) });
+      if (!isQuotaExceededError(error)) {
+        const rawMsg = error?.response?.data?.error?.message || error.message || t('store.createFailed');
+        set({ error: normalizeErrorMessage(rawMsg) });
+      }
       throw error;
     } finally {
       set({ isGlobalLoading: false });
@@ -1362,7 +1365,12 @@ export const useProjectStore = create<ProjectState>((set, get) => {
       const { pageGeneratingTasks } = get();
       const newTasks = { ...pageGeneratingTasks };
       delete newTasks[pageId];
-      set({ pageGeneratingTasks: newTasks, error: normalizeErrorMessage(error.message || t('store.editImageFailed')) });
+      if (isQuotaExceededError(error)) {
+        set({ pageGeneratingTasks: newTasks });
+      } else {
+        const rawMsg = error?.response?.data?.error?.message || error.message || t('store.editImageFailed');
+        set({ pageGeneratingTasks: newTasks, error: normalizeErrorMessage(rawMsg) });
+      }
       throw error;
     }
   },

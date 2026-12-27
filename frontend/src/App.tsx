@@ -11,7 +11,7 @@ import { LegalPage } from './pages/LegalPage';
 import { AdminLogin } from './pages/admin/AdminLogin';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
 import { useProjectStore } from './store/useProjectStore';
-import { useToast, TeacherGuard } from './components/shared';
+import { useToast, TeacherGuard, QuotaExceededModal } from './components/shared';
 import { isDesktop } from '@/utils';
 
 function App() {
@@ -93,6 +93,7 @@ function App() {
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <QuotaExceededModal />
       <ToastContainer />
     </Router>
   );

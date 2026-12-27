@@ -90,6 +90,21 @@ class Teacher(db.Model):
         return prefs
 
     def to_dict(self, include_admin_fields: bool = False) -> dict:
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        raw_avatar = self.avatar_url or "preset:warm-book"
+        if is_qiniu_ref(raw_avatar):
+            resolved_avatar = get_storage_service().resolve_url(
+                raw_avatar,
+                thumbnail_width=256,
+                thumbnail_height=256,
+                thumbnail_mode=1,
+                quality=88,
+                image_format="webp",
+            )
+        else:
+            resolved_avatar = raw_avatar
+
         data = {
             "id": self.id,
             "phone": self.phone,
@@ -97,7 +112,7 @@ class Teacher(db.Model):
             "school": self.school,
             "stage": self.stage or "",
             "subject": self.subject or "",
-            "avatar_url": self.avatar_url or "preset:warm-book",
+            "avatar_url": resolved_avatar,
             "status": self.status,
             "reject_reason": self.reject_reason or "",
             "has_password": bool(self.password_hash),

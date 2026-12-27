@@ -311,22 +311,32 @@ def check_and_record_quota(
     if not teacher:
         return True, None
 
+    ps = PlatformSettings.get_settings()
+    contact = (ps.contact_info or "").strip()
+    contact_suffix = f"（{contact}）" if contact else ""
+
     summary = get_teacher_quota_summary(teacher)
     count = max(1, int(count))
 
     if action_type == "project_create":
         limit = summary["daily_project_limit"]
         if limit > 0 and summary["today_projects"] + count > limit:
-            return False, f"今日新建课件已达每日上限（{limit} 份），明天可继续使用或联系管理员提升额度"
+            return (
+                False,
+                f"您今日制作 PPT 课件已超出每日限额（{limit} 份），如需继续制作或提升额度，请与我们联系{contact_suffix}，或明天再继续使用。",
+            )
         total_limit = summary["total_project_limit"]
         if total_limit > 0 and summary["total_projects"] + count > total_limit:
-            return False, f"您的课件保存数量已达上限（{total_limit} 份），请清理历史课件或联系管理员"
+            return (
+                False,
+                f"您的课件保存数量已达上限（{total_limit} 份），请清理历史课件，或请与我们联系{contact_suffix}提升额度。",
+            )
     elif action_type == "image_generate":
         limit = summary["daily_image_limit"]
         if limit > 0 and summary["today_images"] + count > limit:
             return (
                 False,
-                f"今日课件版面生成张数已达每日上限（{limit} 页，今日已用 {summary['today_images']} 页），明天可继续使用或联系管理员调整额度",
+                f"您今日课件版面生成张数已超出每日限额（{limit} 页，今日已用 {summary['today_images']} 页），如需提升额度请与我们联系{contact_suffix}，或明天再继续使用。",
             )
 
     log = TeacherUsageLog(
@@ -340,3 +350,16 @@ def check_and_record_quota(
     db.session.add(log)
     db.session.commit()
     return True, None
+
+
+def quota_exceeded_response(message: str, action_type: str = "project_create"):
+    """Build a structured HTTP 429 QUOTA_EXCEEDED error response with quota & contact details."""
+    ps = PlatformSettings.get_settings()
+    teacher = get_current_teacher()
+    extra = {
+        "action_type": action_type,
+        "contact_info": (ps.contact_info or "").strip(),
+    }
+    if teacher:
+        extra["quota"] = get_teacher_quota_summary(teacher)
+    return error_response("QUOTA_EXCEEDED", message, 429, extra=extra)

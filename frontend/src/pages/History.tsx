@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Trash2, AlertTriangle, Inbox, Plus } from 'lucide-react';
-import { Button, Loading, Card, Pagination, useToast, useConfirm, AppHeader, Footer } from '@/components/shared';
+import { Button, Loading, Card, Pagination, useToast, useConfirm, AppHeader, Footer, RetentionNoticeBanner } from '@/components/shared';
 import { ProjectCard } from '@/components/history/ProjectCard';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useT } from '@/hooks/useT';
@@ -409,6 +409,8 @@ export const History: React.FC = () => {
             )}
           </div>
         </div>
+
+        <RetentionNoticeBanner variant="banner" className="mb-5" />
 
         {isLoading ? (
           <div className="flex items-center justify-center py-12">

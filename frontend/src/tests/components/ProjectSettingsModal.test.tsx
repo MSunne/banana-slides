@@ -41,36 +41,48 @@ describe('ProjectSettingsModal (teacher workspace)', () => {
         onSaveTemplateStyle={vi.fn()}
         isSavingRequirements={false}
         isSavingTemplateStyle={false}
-        onSaveExportSettings={vi.fn()}
         {...overrides}
       />
     );
 
-  it('hides global settings tab and never exposes global API or model config to teachers', async () => {
+  it('hides both global settings and export settings from teachers', async () => {
     renderModal();
 
-    expect(screen.getByRole('button', { name: /项目设置|Project Settings/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /导出设置|Export Settings/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /项目级配置|Project-level Configuration/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /画面比例|Aspect Ratio/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /额外要求|Extra Requirements/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /风格描述|Style Description/ })).toBeInTheDocument();
 
+    // Global settings are admin-only
     expect(screen.queryByRole('button', { name: /全局设置|Global Settings/ })).toBeNull();
     expect(screen.queryByText(/默认 API 配置|Default API Configuration/)).toBeNull();
     expect(screen.queryByText(/API Base URL/)).toBeNull();
     expect(screen.queryByText(/文本大模型|Text Model/)).toBeNull();
+
+    // Export settings are admin-only and must never appear for teachers
+    expect(screen.queryByRole('button', { name: /导出设置|Export Settings/ })).toBeNull();
+    expect(screen.queryByText(/可编辑 PPTX 导出设置|Editable PPTX Export Settings/)).toBeNull();
+    expect(screen.queryByText(/组件提取方法|Component Extraction Method/)).toBeNull();
+    expect(screen.queryByText(/背景图获取方法|Background Image Method/)).toBeNull();
+    expect(screen.queryByText(/图标透明背景|Icon Transparent Background/)).toBeNull();
+    expect(screen.queryByText(/允许返回半成品|Allow Partial Results/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /保存导出设置|Save Export Settings/ })).toBeNull();
 
     expect(getSettings).not.toHaveBeenCalled();
     expect(updateSettings).not.toHaveBeenCalled();
     expect(resetSettings).not.toHaveBeenCalled();
   });
 
-  it('still allows teachers to switch between project and export tabs', async () => {
-    const onSaveExportSettings = vi.fn();
-    renderModal({ onSaveExportSettings });
+  it('allows teachers to save project-level settings', async () => {
+    const onSaveExtraRequirements = vi.fn();
+    const onSaveTemplateStyle = vi.fn();
+    renderModal({ onSaveExtraRequirements, onSaveTemplateStyle });
 
-    await userEvent.click(screen.getByRole('button', { name: /导出设置|Export Settings/ }));
-    expect(screen.getByText(/可编辑 PPTX 导出设置|Editable PPTX Export Settings/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /保存额外要求|Save Extra Requirements/ }));
+    expect(onSaveExtraRequirements).toHaveBeenCalledTimes(1);
 
-    await userEvent.click(screen.getByRole('button', { name: /保存导出设置|Save Export Settings/ }));
-    expect(onSaveExportSettings).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: /保存风格描述|Save Style Description/ }));
+    expect(onSaveTemplateStyle).toHaveBeenCalledTimes(1);
     expect(getSettings).not.toHaveBeenCalled();
   });
 });

@@ -4,6 +4,8 @@ import {
   LayoutDashboard,
   Users,
   Cpu,
+  Download,
+  HardDrive,
   MessageSquare,
   Sliders,
   History,
@@ -26,16 +28,20 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { BrandLockup, Button, Input, Modal, useToast } from '@/components/shared';
 import { Settings } from '@/pages/Settings';
 import { AdminTeachersPanel } from './AdminTeachersPanel';
+import { AdminExportPanel } from './AdminExportPanel';
+import { AdminStoragePanel } from './AdminStoragePanel';
 import { AdminSmsPanel } from './AdminSmsPanel';
 import { AdminPlatformPanel } from './AdminPlatformPanel';
 import { cn } from '@/utils';
 
-type AdminTab = 'overview' | 'teachers' | 'ai' | 'sms' | 'platform' | 'audit';
+type AdminTab = 'overview' | 'teachers' | 'ai' | 'export' | 'storage' | 'sms' | 'platform' | 'audit';
 
 const NAV_ITEMS: Array<{ key: AdminTab; label: string; icon: React.ReactNode }> = [
   { key: 'overview', label: '运行概览', icon: <LayoutDashboard size={17} /> },
   { key: 'teachers', label: '教师管理与授权', icon: <Users size={17} /> },
   { key: 'ai', label: 'AI 模型服务配置', icon: <Cpu size={17} /> },
+  { key: 'export', label: '全局导出设置', icon: <Download size={17} /> },
+  { key: 'storage', label: '对象存储（七牛云）', icon: <HardDrive size={17} /> },
   { key: 'sms', label: '阿里云短信配置', icon: <MessageSquare size={17} /> },
   { key: 'platform', label: '平台与防刷设置', icon: <Sliders size={17} /> },
   { key: 'audit', label: '操作审计日志', icon: <History size={17} /> },
@@ -365,6 +371,10 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
           )}
+
+          {activeTab === 'export' && <AdminExportPanel onNotify={notify} />}
+
+          {activeTab === 'storage' && <AdminStoragePanel onNotify={notify} />}
 
           {activeTab === 'sms' && <AdminSmsPanel onNotify={notify} />}
 

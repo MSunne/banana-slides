@@ -118,7 +118,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Button, Loading, useConfirm, useToast, AiRefineInput, FilePreviewModal, ReferenceFileList, MaterialSelector, ImportMarkdownModal, BrandMark } from '@/components/shared';
+import { Button, Loading, useConfirm, useToast, AiRefineInput, FilePreviewModal, ReferenceFileList, MaterialSelector, ImportMarkdownModal, BrandMark, RetentionNoticeBanner } from '@/components/shared';
 import { MarkdownTextarea, type MarkdownTextareaRef } from '@/components/shared/MarkdownTextarea';
 import { OutlineCard } from '@/components/outline/OutlineCard';
 import { useProjectStore } from '@/store/useProjectStore';
@@ -717,6 +717,13 @@ export const OutlineEditor: React.FC = () => {
             </span>
           </div>
         </div>
+        <RetentionNoticeBanner
+          variant="inline"
+          expiresAt={currentProject.expires_at}
+          createdAt={currentProject.created_at}
+          retentionDays={currentProject.retention_days}
+          className="mt-2.5"
+        />
       </div>
 
       {/* 主内容区 */}

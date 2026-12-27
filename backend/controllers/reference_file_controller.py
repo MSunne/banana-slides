@@ -73,9 +73,15 @@ def _parse_file_async(file_id: str, file_path: str, filename: str, app):
                 lazyllm_image_caption_source=current_app.config.get('IMAGE_CAPTION_MODEL_SOURCE', 'doubao'),
             )
             
-            # Parse file
+            # Parse file (materialize remote Qiniu ref into temp file and auto-clean after parsing)
+            from services.storage_service import get_storage_service
+
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
             logger.info(f"Starting to parse file: {filename}")
-            batch_id, markdown_content, extract_id, error_message, failed_image_count = parser.parse_file(file_path, filename)
+            with storage.materialize_local(file_path, suffix=Path(filename).suffix or '.bin') as local_parse_path:
+                batch_id, markdown_content, extract_id, error_message, failed_image_count = parser.parse_file(
+                    local_parse_path, filename
+                )
             
             # Update database
             reference_file.mineru_batch_id = batch_id
@@ -135,17 +141,59 @@ def _parse_file_async(file_id: str, file_path: str, filename: str, app):
 @reference_file_bp.route('/upload', methods=['POST'])
 def upload_reference_file():
     """
-    POST /api/reference-files/upload - Upload a reference file
+    POST /api/reference-files/upload - Upload or register a direct-uploaded reference file.
     
-    Supports multipart/form-data:
-    - file: The file to upload (required)
-    - project_id: Project ID to associate with (optional, 'none' for global files)
-    
-    Returns:
-        Reference file information with status
+    Supports:
+    - JSON direct-upload registration: {"storage_key", "filename", "file_size", "project_id"}
+    - multipart/form-data fallback: file, project_id
     """
     try:
-        # Check if file is in request
+        from services.storage_service import get_storage_service, to_qiniu_ref
+
+        storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+        allowed_extensions = current_app.config.get('ALLOWED_REFERENCE_FILE_EXTENSIONS', Config.ALLOWED_REFERENCE_FILE_EXTENSIONS)
+        teacher = get_current_teacher()
+
+        # Path A: Direct browser-to-Qiniu upload registration (zero server file transfer)
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            raw_key = (body.get('storage_key') or '').strip()
+            original_filename = (body.get('filename') or '').strip()
+            if not raw_key or not original_filename:
+                return bad_request("storage_key and filename are required")
+            if not _allowed_file(original_filename, allowed_extensions):
+                return bad_request(f"File type not allowed. Allowed types: {', '.join(allowed_extensions)}")
+
+            project_id = body.get('project_id')
+            if project_id == 'none' or not project_id:
+                project_id = None
+            else:
+                project = Project.query.get(project_id)
+                if not project or (teacher and project.teacher_id != teacher.id):
+                    return not_found('Project')
+
+            try:
+                validated_key = storage.validate_key_prefix(raw_key)
+            except ValueError as exc:
+                return bad_request(str(exc))
+
+            file_size = max(0, int(body.get('file_size') or 0))
+            file_type = _get_file_type(original_filename)
+            reference_file = ReferenceFile(
+                teacher_id=teacher.id if teacher else None,
+                project_id=project_id,
+                filename=original_filename,
+                file_path=to_qiniu_ref(validated_key),
+                file_size=file_size,
+                file_type=file_type,
+                parse_status='pending',
+            )
+            db.session.add(reference_file)
+            db.session.commit()
+            logger.info(f"Registered direct-uploaded reference file: {original_filename} (ID: {reference_file.id})")
+            return success_response({'file': reference_file.to_dict()})
+
+        # Path B: Multipart upload fallback (also pushes straight to Qiniu when enabled)
         if 'file' not in request.files:
             return bad_request("No file provided")
         
@@ -154,13 +202,11 @@ def upload_reference_file():
         # Get filename - handle encoding issues with non-ASCII characters
         original_filename = file.filename
         if not original_filename or original_filename == '':
-            # Try to get filename from Content-Disposition header
             content_disposition = request.headers.get('Content-Disposition', '')
             if content_disposition:
                 filename_match = re.search(r'filename[^;=\n]*=(([\'"]).*?\2|[^;\n]*)', content_disposition)
                 if filename_match:
                     original_filename = filename_match.group(1).strip('"\'')
-                    # Decode if URL encoded
                     try:
                         original_filename = unquote(original_filename)
                     except Exception:
@@ -171,57 +217,59 @@ def upload_reference_file():
         
         logger.info(f"Received file upload: {original_filename}")
         
-        # Check file extension
-        
-        allowed_extensions = current_app.config.get('ALLOWED_REFERENCE_FILE_EXTENSIONS', Config.ALLOWED_REFERENCE_FILE_EXTENSIONS)
         if not _allowed_file(original_filename, allowed_extensions):
             return bad_request(f"File type not allowed. Allowed types: {', '.join(allowed_extensions)}")
         
-        # Get project_id (optional)
         project_id = request.form.get('project_id')
         if project_id == 'none' or not project_id:
             project_id = None
         else:
-            # Verify project exists
             project = Project.query.get(project_id)
-            if not project:
+            if not project or (teacher and project.teacher_id != teacher.id):
                 return not_found('Project')
         
-        # Secure filename for filesystem (but keep original for database)
-        # secure_filename removes non-ASCII chars, so we need to handle Chinese characters
         filename = secure_filename(original_filename)
-        
-        # If secure_filename removed everything (e.g., all Chinese chars), use a fallback
         if not filename or filename == '':
-            # Extract extension from original filename
             ext = _get_file_type(original_filename)
             if ext == 'unknown':
                 ext = 'file'
             filename = f"file_{uuid.uuid4().hex[:8]}.{ext}"
             logger.warning(f"Original filename '{original_filename}' was sanitized to '{filename}'")
         
-        # Create upload directory structure
+        file_type = _get_file_type(original_filename)
         upload_folder = current_app.config['UPLOAD_FOLDER']
-        reference_files_dir = Path(upload_folder) / 'reference_files'
-        reference_files_dir.mkdir(parents=True, exist_ok=True)
+
+        if storage.is_qiniu_enabled:
+            import tempfile
+            tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_ref_'))
+            try:
+                tmp_path = tmp_dir / filename
+                file.save(str(tmp_path))
+                file_size = os.path.getsize(tmp_path)
+                key = (
+                    storage.build_project_key(project_id, 'reference-files', filename)
+                    if project_id
+                    else storage.build_key('reference-files', f"{uuid.uuid4().hex[:8]}_{filename}")
+                )
+                stored_path = storage.upload_file(key, tmp_path, filename=original_filename)
+            finally:
+                import shutil
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        else:
+            reference_files_dir = Path(upload_folder) / 'reference_files'
+            reference_files_dir.mkdir(parents=True, exist_ok=True)
+            unique_id = str(uuid.uuid4())[:8]
+            unique_filename = f"{unique_id}_{filename}"
+            file_path = reference_files_dir / unique_filename
+            file.save(str(file_path))
+            file_size = os.path.getsize(file_path)
+            stored_path = str(file_path.relative_to(upload_folder))
         
-        # Generate unique filename to avoid conflicts
-        unique_id = str(uuid.uuid4())[:8]
-        file_type = _get_file_type(original_filename)  # Use original filename for type detection
-        unique_filename = f"{unique_id}_{filename}"
-        file_path = reference_files_dir / unique_filename
-        
-        # Save file
-        file.save(str(file_path))
-        file_size = os.path.getsize(file_path)
-        
-        teacher = get_current_teacher()
-        # Create database record
         reference_file = ReferenceFile(
             teacher_id=teacher.id if teacher else None,
             project_id=project_id,
             filename=original_filename,
-            file_path=str(file_path.relative_to(upload_folder)),
+            file_path=stored_path,
             file_size=file_size,
             file_type=file_type,
             parse_status='pending'
@@ -231,9 +279,6 @@ def upload_reference_file():
         db.session.commit()
         
         logger.info(f"File uploaded: {original_filename} (ID: {reference_file.id})")
-        
-        # Lazy parsing: 不立即解析，等待用户选择确定后再解析
-        # 解析将在用户选择文件并确认时触发
         
         return success_response({'file': reference_file.to_dict()})
         
@@ -278,15 +323,13 @@ def delete_reference_file(file_id):
         if not reference_file or (teacher and reference_file.teacher_id != teacher.id):
             return not_found('Reference file')
         
-        # Delete file from disk
+        # Delete file from cloud storage or local disk
         try:
-            upload_folder = current_app.config['UPLOAD_FOLDER']
-            file_path = Path(upload_folder) / reference_file.file_path
-            if file_path.exists():
-                file_path.unlink()
-                logger.info(f"Deleted file from disk: {file_path}")
+            from services.storage_service import get_storage_service
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+            storage.delete_ref(reference_file.file_path)
         except Exception as e:
-            logger.warning(f"Failed to delete file from disk: {str(e)}")
+            logger.warning(f"Failed to delete reference file asset: {str(e)}")
         
         # Delete from database
         db.session.delete(reference_file)
@@ -376,17 +419,22 @@ def trigger_file_parse(file_id):
             reference_file.mineru_batch_id = None
             db.session.commit()
         
-        # 获取文件路径
+        # 获取文件路径（支持七牛云引用与本地相对路径）
+        from services.storage_service import is_qiniu_ref
+
         upload_folder = current_app.config['UPLOAD_FOLDER']
-        file_path = Path(upload_folder) / reference_file.file_path
-        
-        if not file_path.exists():
-            return error_response('FILE_NOT_FOUND', f'File not found: {file_path}', 404)
+        if is_qiniu_ref(reference_file.file_path):
+            parse_target = reference_file.file_path
+        else:
+            file_path = Path(upload_folder) / reference_file.file_path
+            if not file_path.exists():
+                return error_response('FILE_NOT_FOUND', f'File not found: {file_path}', 404)
+            parse_target = str(file_path)
         
         # 启动异步解析
         thread = threading.Thread(
             target=_parse_file_async,
-            args=(reference_file.id, str(file_path), reference_file.filename, current_app._get_current_object())
+            args=(reference_file.id, parse_target, reference_file.filename, current_app._get_current_object())
         )
         thread.daemon = True
         thread.start()

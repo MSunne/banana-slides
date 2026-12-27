@@ -5,7 +5,7 @@ import json
 from flask import Blueprint, request, current_app, send_file
 from models import db, Project, Material, Task
 from utils import success_response, error_response, not_found, bad_request
-from utils.auth import check_and_record_quota, get_current_admin, get_current_teacher, is_auth_enforced
+from utils.auth import check_and_record_quota, get_current_admin, get_current_teacher, is_auth_enforced, quota_exceeded_response
 from services import FileService
 from services.ai_service_manager import get_ai_service
 from services.task_manager import task_manager, generate_material_image_task, process_material_image_task
@@ -206,10 +206,48 @@ def _get_materials_list(filter_project_id: str):
 
 def _handle_material_upload(default_project_id: Optional[str] = None):
     """
-    Common logic to handle material upload.
-    Returns Flask response object.
+    Common logic to handle material upload (supports direct Qiniu JSON registration and multipart).
     """
     try:
+        from services.storage_service import get_storage_service, to_qiniu_ref
+
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            raw_project_id = body.get('project_id', request.args.get('project_id', default_project_id))
+            target_project_id, error = _resolve_target_project_id(raw_project_id)
+            if error:
+                return error
+            raw_key = (body.get('storage_key') or '').strip()
+            original_filename = (body.get('filename') or '').strip() or Path(raw_key).name
+            if not raw_key:
+                return bad_request("storage_key is required")
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+            try:
+                validated_key = storage.validate_key_prefix(raw_key)
+            except ValueError as exc:
+                return bad_request(str(exc))
+            ref = to_qiniu_ref(validated_key)
+            teacher = get_current_teacher()
+            material = Material(
+                teacher_id=teacher.id if teacher else None,
+                project_id=target_project_id,
+                filename=Path(validated_key).name,
+                relative_path=ref,
+                url=storage.build_public_url(ref),
+                original_filename=original_filename,
+            )
+            db.session.add(material)
+            db.session.commit()
+            result = material.to_dict()
+            generate_caption = bool(body.get('generate_caption')) or request.args.get('generate_caption', '').lower() in ('true', '1', 'yes')
+            if generate_caption:
+                with storage.materialize_local(ref) as tmp_path:
+                    caption = _generate_image_caption(tmp_path)
+                material.caption = caption
+                db.session.commit()
+                result['caption'] = caption
+            return success_response(result, status_code=201)
+
         raw_project_id = request.args.get('project_id', default_project_id)
         target_project_id, error = _resolve_target_project_id(raw_project_id)
         if error:
@@ -271,22 +309,38 @@ def _save_material_file(file, target_project_id: Optional[str]):
         return None, bad_request(f"Unsupported file type. Allowed: {', '.join(sorted(ALLOWED_MATERIAL_EXTENSIONS))}")
 
     file_service = FileService(current_app.config['UPLOAD_FOLDER'])
-    if target_project_id:
-        materials_dir = file_service.upload_folder / file_service._get_materials_dir(target_project_id)
-    else:
-        materials_dir = file_service.upload_folder / "materials"
-    materials_dir.mkdir(exist_ok=True, parents=True)
+    from services.storage_service import get_storage_service
 
+    storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
     unique_filename = f"{uuid.uuid4().hex}{file_ext}"
 
-    filepath = materials_dir / unique_filename
-    file.save(str(filepath))
-
-    relative_path = str(filepath.relative_to(file_service.upload_folder))
-    if target_project_id:
-        image_url = file_service.get_file_url(target_project_id, 'materials', unique_filename)
+    if storage.is_qiniu_enabled:
+        tmp_dir = Path(tempfile.mkdtemp(prefix='lxx_mat_'))
+        try:
+            tmp_path = tmp_dir / unique_filename
+            file.save(str(tmp_path))
+            key = (
+                storage.build_project_key(target_project_id, 'materials', unique_filename)
+                if target_project_id
+                else storage.build_key('materials', unique_filename)
+            )
+            relative_path = storage.upload_file(key, tmp_path, filename=original_filename)
+            image_url = storage.build_public_url(relative_path)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
     else:
-        image_url = f"/files/materials/{unique_filename}"
+        if target_project_id:
+            materials_dir = file_service.upload_folder / file_service._get_materials_dir(target_project_id)
+        else:
+            materials_dir = file_service.upload_folder / "materials"
+        materials_dir.mkdir(exist_ok=True, parents=True)
+        filepath = materials_dir / unique_filename
+        file.save(str(filepath))
+        relative_path = str(filepath.relative_to(file_service.upload_folder))
+        if target_project_id:
+            image_url = file_service.get_file_url(target_project_id, 'materials', unique_filename)
+        else:
+            image_url = f"/files/materials/{unique_filename}"
 
     teacher = get_current_teacher()
     material = Material(
@@ -447,12 +501,21 @@ def generate_material_image(project_id):
 
         try:
             ref_path = None
-            # Save main reference image to temp directory if provided
+            from services.storage_service import get_storage_service, to_qiniu_ref
+
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+            # Save main reference image to temp directory if provided (or materialize Qiniu key)
             if ref_file and ref_file.filename:
                 ref_filename = secure_filename(ref_file.filename or 'ref.png')
                 ref_path = temp_dir / ref_filename
                 ref_file.save(str(ref_path))
                 ref_path_str = str(ref_path)
+            elif data.get('ref_image_key'):
+                vkey = storage.validate_key_prefix(str(data['ref_image_key']))
+                ext = Path(vkey).suffix or '.png'
+                dl_path = temp_dir / f"ref{ext}"
+                storage.download_to_path(to_qiniu_ref(vkey), dl_path)
+                ref_path_str = str(dl_path)
             else:
                 ref_path_str = None
 
@@ -465,6 +528,20 @@ def generate_material_image(project_id):
                 extra_path = temp_dir / extra_filename
                 extra.save(str(extra_path))
                 additional_ref_images.append(str(extra_path))
+            raw_extra_keys = data.get('extra_image_keys') or []
+            if isinstance(raw_extra_keys, str):
+                try:
+                    raw_extra_keys = json.loads(raw_extra_keys)
+                except Exception:
+                    raw_extra_keys = []
+            for idx, ekey in enumerate(raw_extra_keys):
+                if not ekey:
+                    continue
+                vkey = storage.validate_key_prefix(str(ekey))
+                ext = Path(vkey).suffix or '.png'
+                dl_path = temp_dir / f"extra_{idx}{ext}"
+                storage.download_to_path(to_qiniu_ref(vkey), dl_path)
+                additional_ref_images.append(str(dl_path))
 
             # Create async task for material generation
             task = Task(
@@ -482,7 +559,7 @@ def generate_material_image(project_id):
 
             ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=None if task_project_id == 'global' else task_project_id)
             if not ok:
-                return error_response('QUOTA_EXCEEDED', quota_err, 429)
+                return quota_exceeded_response(quota_err, 'image_generate')
 
             teacher = get_current_teacher()
 
@@ -577,7 +654,7 @@ def process_material_image(project_id):
         if operation == 'region_edit' and apply_mode not in ALLOWED_REGION_APPLY_MODES:
             return bad_request(f"Invalid apply_mode. Allowed values: {', '.join(sorted(ALLOWED_REGION_APPLY_MODES))}")
 
-        if operation in {'edit_full', 'region_edit', 'erase_region'} and (source_file is None or not source_file.filename):
+        if operation in {'edit_full', 'region_edit', 'erase_region'} and (source_file is None or not source_file.filename) and not data.get('source_image_key'):
             return bad_request("source_image is required for edit operations")
 
         try:
@@ -601,6 +678,10 @@ def process_material_image(project_id):
         temp_dir_str = str(temp_dir)
 
         try:
+            from services.storage_service import get_storage_service, to_qiniu_ref
+
+            storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+
             def _save_temp_upload(uploaded_file, fallback_name):
                 if not uploaded_file or not uploaded_file.filename:
                     return None
@@ -609,12 +690,31 @@ def process_material_image(project_id):
                 uploaded_file.save(str(path))
                 return str(path)
 
-            source_image_path = _save_temp_upload(source_file, 'source.png')
-            ref_path_str = _save_temp_upload(ref_file, 'ref.png')
+            def _download_temp_key(raw_key, fallback_stem):
+                if not raw_key:
+                    return None
+                vkey = storage.validate_key_prefix(str(raw_key))
+                ext = Path(vkey).suffix or '.png'
+                dl_path = temp_dir / f"{fallback_stem}{ext}"
+                storage.download_to_path(to_qiniu_ref(vkey), dl_path)
+                return str(dl_path)
+
+            source_image_path = _save_temp_upload(source_file, 'source.png') or _download_temp_key(data.get('source_image_key'), 'source')
+            ref_path_str = _save_temp_upload(ref_file, 'ref.png') or _download_temp_key(data.get('ref_image_key'), 'ref')
 
             additional_ref_images = []
             for extra in extra_files:
                 saved = _save_temp_upload(extra, 'extra.png')
+                if saved:
+                    additional_ref_images.append(saved)
+            raw_extra_keys = data.get('extra_image_keys') or []
+            if isinstance(raw_extra_keys, str):
+                try:
+                    raw_extra_keys = json.loads(raw_extra_keys)
+                except Exception:
+                    raw_extra_keys = []
+            for idx, ekey in enumerate(raw_extra_keys):
+                saved = _download_temp_key(ekey, f'extra_{idx}')
                 if saved:
                     additional_ref_images.append(saved)
 
@@ -636,7 +736,7 @@ def process_material_image(project_id):
 
             ok, quota_err = check_and_record_quota('image_generate', count=1, project_id=None if task_project_id == 'global' else task_project_id)
             if not ok:
-                return error_response('QUOTA_EXCEEDED', quota_err, 429)
+                return quota_exceeded_response(quota_err, 'image_generate')
 
             teacher = get_current_teacher()
             app = current_app._get_current_object()
@@ -766,20 +866,22 @@ def delete_material(material_id):
         if not material or (teacher and material.teacher_id != teacher.id):
             return not_found('Material')
 
-        file_service = FileService(current_app.config['UPLOAD_FOLDER'])
-        material_path = Path(file_service.get_absolute_path(material.relative_path))
+        from services.storage_service import get_storage_service, is_qiniu_ref
 
-        # First, delete the database record to ensure data consistency
+        rel_path = material.relative_path
         db.session.delete(material)
         db.session.commit()
 
-        # Then, attempt to delete the file. If this fails, log the error
-        # but still return a success response. This leaves an orphan file,
         try:
-            if material_path.exists():
-                material_path.unlink(missing_ok=True)
+            if is_qiniu_ref(rel_path):
+                get_storage_service(current_app.config['UPLOAD_FOLDER']).delete_ref(rel_path)
+            else:
+                file_service = FileService(current_app.config['UPLOAD_FOLDER'])
+                material_path = Path(file_service.get_absolute_path(rel_path))
+                if material_path.exists():
+                    material_path.unlink(missing_ok=True)
         except OSError as e:
-            current_app.logger.warning(f"Failed to delete file for material {material_id} at {material_path}: {e}")
+            current_app.logger.warning(f"Failed to delete file for material {material_id}: {e}")
 
         return success_response({"id": material_id})
     except Exception as e:

@@ -30,7 +30,7 @@ from utils import (
     success_response, error_response, not_found, bad_request,
     parse_page_ids_from_body, get_filtered_pages
 )
-from utils.auth import check_and_record_quota, get_current_teacher, is_auth_enforced
+from utils.auth import check_and_record_quota, get_current_admin, get_current_teacher, is_auth_enforced, quota_exceeded_response
 
 logger = logging.getLogger(__name__)
 
@@ -289,7 +289,7 @@ def create_project():
         # Check teacher daily quota before creating project
         ok, quota_err = check_and_record_quota('project_create', count=1)
         if not ok:
-            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+            return quota_exceeded_response(quota_err, 'project_create')
 
         teacher = get_current_teacher()
 
@@ -308,10 +308,15 @@ def create_project():
         db.session.add(project)
         db.session.commit()
         
+        from services.storage_service import compute_project_expiry, get_storage_service
+
+        storage = get_storage_service()
         return success_response({
             'project_id': project.id,
             'status': project.status,
-            'pages': []
+            'pages': [],
+            'retention_days': storage.retention_days,
+            'expires_at': compute_project_expiry(project.created_at, storage.retention_days),
         }, status_code=201)
     
     except BadRequest as e:
@@ -433,15 +438,28 @@ def update_project(project_id):
         if normalized_aspect_ratio is not None:
             project.image_aspect_ratio = normalized_aspect_ratio
 
-        # Update export settings if provided
-        if 'export_extractor_method' in data:
-            project.export_extractor_method = data['export_extractor_method']
-        if 'export_inpaint_method' in data:
-            project.export_inpaint_method = data['export_inpaint_method']
-        if 'export_allow_partial' in data:
-            project.export_allow_partial = data['export_allow_partial']
-        if 'enable_icon_subject_extraction' in data:
-            project.enable_icon_subject_extraction = bool(data['enable_icon_subject_extraction'])
+        # Export settings are global and admin-only (configured via /api/admin/platform-settings)
+        export_setting_keys = (
+            'export_extractor_method',
+            'export_inpaint_method',
+            'export_allow_partial',
+            'enable_icon_subject_extraction',
+        )
+        if any(k in data for k in export_setting_keys):
+            if is_auth_enforced() and get_current_admin() is None:
+                return error_response(
+                    'ADMIN_FORBIDDEN',
+                    '导出设置仅限平台管理员在管理后台统一配置',
+                    403,
+                )
+            if 'export_extractor_method' in data:
+                project.export_extractor_method = data['export_extractor_method']
+            if 'export_inpaint_method' in data:
+                project.export_inpaint_method = data['export_inpaint_method']
+            if 'export_allow_partial' in data:
+                project.export_allow_partial = data['export_allow_partial']
+            if 'enable_icon_subject_extraction' in data:
+                project.enable_icon_subject_extraction = bool(data['enable_icon_subject_extraction'])
         
         # Update page order if provided
         if pages_order is not None:
@@ -469,22 +487,34 @@ def update_project(project_id):
 @project_bp.route('/<project_id>', methods=['DELETE'])
 def delete_project(project_id):
     """
-    DELETE /api/projects/{project_id} - Delete project
+    DELETE /api/projects/{project_id} - Delete project (including Qiniu objects & export artifacts)
     """
     try:
+        from models import ProjectExportArtifact, ReferenceFile
+        from services import FileService
+        from services.retention_cleanup_service import collect_project_storage_refs
+        from services.storage_service import get_storage_service
+
         project = Project.query.get(project_id)
-        
         if not project:
             return not_found('Project')
-        
-        # Delete project files
-        from services import FileService
+
+        # Collect cloud refs before cascading DB delete
+        cloud_refs = collect_project_storage_refs(project)
+        ReferenceFile.query.filter_by(project_id=project_id).delete(synchronize_session=False)
+        ProjectExportArtifact.query.filter_by(project_id=project_id).delete(synchronize_session=False)
+
+        # Delete local project files if any
         file_service = FileService(current_app.config['UPLOAD_FOLDER'])
         file_service.delete_project_files(project_id)
         
-        # Delete project from database (cascade will delete pages and tasks)
+        # Delete project from database (cascade will delete pages, tasks, materials, template assets)
         db.session.delete(project)
         db.session.commit()
+
+        # Best-effort cloud deletion
+        if cloud_refs:
+            get_storage_service(current_app.config['UPLOAD_FOLDER']).delete_keys(cloud_refs)
         
         return success_response(message="Project deleted successfully")
     
@@ -1114,7 +1144,7 @@ def generate_images(project_id):
 
         ok, quota_err = check_and_record_quota('image_generate', count=len(pages), project_id=project_id)
         if not ok:
-            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+            return quota_exceeded_response(quota_err, 'image_generate')
 
         # Reconstruct outline from pages with part structure
         outline = _reconstruct_outline_from_pages(pages)
@@ -1459,26 +1489,49 @@ def create_ppt_renovation_project():
         {project_id, task_id, page_count}
     """
     try:
-        # Validate file
-        if 'file' not in request.files:
-            return bad_request("No file uploaded")
+        from services.storage_service import get_storage_service, to_qiniu_ref
 
-        file = request.files['file']
-        if file.filename == '':
-            return bad_request("No file selected")
+        storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+        direct_storage_key = None
+        uploaded_file = None
 
-        # Check file extension
-        filename = file.filename.lower()
-        if not (filename.endswith('.pdf') or filename.endswith('.pptx') or filename.endswith('.ppt')):
-            return bad_request("Only PDF and PPTX files are supported")
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            raw_key = (body.get('storage_key') or '').strip()
+            raw_filename = (body.get('filename') or '').strip()
+            if not raw_key or not raw_filename:
+                return bad_request("storage_key and filename are required")
+            filename = raw_filename.lower()
+            if not (filename.endswith('.pdf') or filename.endswith('.pptx') or filename.endswith('.ppt')):
+                return bad_request("Only PDF and PPTX files are supported")
+            try:
+                direct_storage_key = storage.validate_key_prefix(raw_key, 'renovation-sources')
+            except ValueError as exc:
+                return bad_request(str(exc))
+            keep_layout = bool(body.get('keep_layout', False))
+            template_style = (body.get('template_style') or '').strip() or None
+            language = body.get('language') or current_app.config.get('OUTPUT_LANGUAGE', 'zh')
+            original_filename = raw_filename
+        else:
+            if 'file' not in request.files:
+                return bad_request("No file uploaded")
 
-        keep_layout = request.form.get('keep_layout', 'false').lower() == 'true'
-        template_style = request.form.get('template_style', '').strip() or None
-        language = request.form.get('language', current_app.config.get('OUTPUT_LANGUAGE', 'zh'))
+            uploaded_file = request.files['file']
+            if uploaded_file.filename == '':
+                return bad_request("No file selected")
+
+            filename = uploaded_file.filename.lower()
+            if not (filename.endswith('.pdf') or filename.endswith('.pptx') or filename.endswith('.ppt')):
+                return bad_request("Only PDF and PPTX files are supported")
+
+            keep_layout = request.form.get('keep_layout', 'false').lower() == 'true'
+            template_style = request.form.get('template_style', '').strip() or None
+            language = request.form.get('language', current_app.config.get('OUTPUT_LANGUAGE', 'zh'))
+            original_filename = uploaded_file.filename
 
         ok, quota_err = check_and_record_quota('project_create', count=1)
         if not ok:
-            return error_response('QUOTA_EXCEEDED', quota_err, 429)
+            return quota_exceeded_response(quota_err, 'project_create')
 
         teacher = get_current_teacher()
 
@@ -1494,19 +1547,19 @@ def create_ppt_renovation_project():
 
         project_id = project.id
 
-        # Save uploaded file
+        # Save uploaded file into per-project scratch template dir (cleaned after renovation completes in Qiniu mode)
         file_service = FileService(current_app.config['UPLOAD_FOLDER'])
         project_dir = Path(current_app.config['UPLOAD_FOLDER']) / project_id
         template_dir = project_dir / "template"
         template_dir.mkdir(parents=True, exist_ok=True)
 
-        # Save original file with a standardized name to avoid encoding issues
-        # (secure_filename strips non-ASCII chars, causing Chinese filenames like
-        # '演示文稿.pdf' to become 'pdf' with no extension, breaking PDF discovery)
-        original_ext = file.filename.rsplit('.', 1)[-1].lower()
+        original_ext = original_filename.rsplit('.', 1)[-1].lower()
         safe_name = f'original.{original_ext}'
         original_path = template_dir / safe_name
-        file.save(str(original_path))
+        if direct_storage_key:
+            storage.download_to_path(to_qiniu_ref(direct_storage_key), original_path)
+        else:
+            uploaded_file.save(str(original_path))
 
         # Convert PPTX to PDF if needed
         pdf_path = str(original_path)

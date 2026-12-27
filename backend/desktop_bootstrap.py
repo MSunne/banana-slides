@@ -90,6 +90,12 @@ def repair_desktop_settings_schema(db):
         'user_style_templates': {
             'color': 'VARCHAR(20)',
         },
+        'platform_settings': {
+            'export_extractor_method': "VARCHAR(50) NOT NULL DEFAULT 'hybrid'",
+            'export_inpaint_method': "VARCHAR(50) NOT NULL DEFAULT 'hybrid'",
+            'enable_icon_subject_extraction': 'BOOLEAN NOT NULL DEFAULT 1',
+            'export_allow_partial': 'BOOLEAN NOT NULL DEFAULT 0',
+        },
     }
 
     repaired = {}

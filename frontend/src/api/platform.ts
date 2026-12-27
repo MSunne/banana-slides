@@ -1,4 +1,5 @@
 import apiClient from './client';
+import { tryDirectUpload } from './directUpload';
 import type { ApiResponse } from '@/types';
 
 export interface PresetAvatar {
@@ -22,6 +23,8 @@ export interface BootstrapConfig {
   teacher_auto_approve: boolean;
   require_invite_code: boolean;
   terms_version: string;
+  file_retention_days?: number;
+  direct_upload_enabled?: boolean;
   preset_avatars: PresetAvatar[];
 }
 
@@ -111,6 +114,23 @@ export interface PlatformAdminSettings {
   default_daily_project_limit: number;
   default_daily_image_limit: number;
   default_total_project_limit: number;
+  export_extractor_method: 'hybrid' | 'mineru';
+  export_inpaint_method: 'hybrid' | 'generative' | 'baidu';
+  enable_icon_subject_extraction: boolean;
+  export_allow_partial: boolean;
+  storage_provider: 'qiniu' | 'local';
+  qiniu_endpoint: string;
+  qiniu_upload_url: string;
+  qiniu_effective_upload_url: string;
+  qiniu_public_domain: string;
+  qiniu_use_https: boolean;
+  qiniu_access_key: string;
+  qiniu_secret_key_configured: boolean;
+  qiniu_secret_key_length: number;
+  qiniu_bucket: string;
+  qiniu_prefix: string;
+  qiniu_bucket_access: 'public' | 'private';
+  file_retention_days: number;
   sms_enabled: boolean;
   sms_provider: 'aliyun_dysmsapi' | 'aliyun_dypnsapi';
   sms_access_key_id: string;
@@ -207,6 +227,13 @@ export const sendAuthSms = async (phone: string, purpose: string = 'auth') => {
 };
 
 export const uploadTeacherAvatar = async (file: File) => {
+  const direct = await tryDirectUpload(file, { purpose: 'avatar' });
+  if (direct) {
+    const res = await apiClient.post<ApiResponse<{ avatar_url: string }>>('/api/auth/avatar-upload', {
+      storage_key: direct.storage_key,
+    });
+    return res.data;
+  }
   const form = new FormData();
   form.append('avatar', file);
   const res = await apiClient.post<ApiResponse<{ avatar_url: string }>>('/api/auth/avatar-upload', form);
@@ -416,12 +443,32 @@ export const updateAdminPlatformSettings = async (payload: Record<string, unknow
 };
 
 export const uploadAdminBrandLogo = async (file: File) => {
+  const direct = await tryDirectUpload(file, { purpose: 'brand_logo' });
+  if (direct) {
+    const res = await apiClient.post<ApiResponse<{ brand_logo_url: string }>>(
+      '/api/admin/platform-settings/logo',
+      { storage_key: direct.storage_key }
+    );
+    return res.data;
+  }
   const form = new FormData();
   form.append('logo', file);
   const res = await apiClient.post<ApiResponse<{ brand_logo_url: string }>>(
     '/api/admin/platform-settings/logo',
     form
   );
+  return res.data;
+};
+
+export const testAdminStorage = async (config?: Record<string, unknown>) => {
+  const res = await apiClient.post<ApiResponse<Record<string, unknown>>>('/api/admin/storage/test', {
+    config,
+  });
+  return res.data;
+};
+
+export const triggerAdminRetentionCleanup = async () => {
+  const res = await apiClient.post<ApiResponse<Record<string, unknown>>>('/api/admin/storage/cleanup');
   return res.data;
 };
 

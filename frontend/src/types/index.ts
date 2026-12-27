@@ -154,6 +154,8 @@ export interface Project {
   pages: Page[];
   created_at: string;
   updated_at: string;
+  retention_days?: number;
+  expires_at?: string | null;
 }
 
 /**

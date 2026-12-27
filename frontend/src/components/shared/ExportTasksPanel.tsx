@@ -5,6 +5,7 @@ import { useT } from '@/hooks/useT';
 import type { Page } from '@/types';
 import { Button } from './Button';
 import { useConfirm } from './ConfirmDialog';
+import { RetentionNoticeBanner } from './RetentionNoticeBanner';
 import { cn } from '@/utils';
 import * as api from '@/api/endpoints';
 import { triggerDownload } from '@/api/client';
@@ -20,7 +21,7 @@ const exportI18n = {
       warningsCount: "导出警告 ({{count}} 条)", detailInfo: "详细信息",
       styleExtractionFailed: "样式提取失败 ({{count}} 个)", textRenderFailed: "文本渲染失败 ({{count}} 个)",
       moreItems: "... 还有 {{count}} 条", exportFailed: "导出失败", preparing: "准备中...",
-      settingsTip: "可在「项目设置 → 导出设置」中调整配置或开启「返回半成品」选项",
+      settingsTip: "如问题持续出现，请联系平台管理员在管理后台检查全局导出设置",
       codexReconnectTip: "如果是 Codex 登录过期或连接中断，也可以前往设置重新登录 OpenAI 账号后再试",
       monitoringInterrupted: "状态查询暂时中断",
       backendNotFailed: "这不代表后台导出失败",
@@ -60,7 +61,7 @@ const exportI18n = {
       warningsCount: "Export Warnings ({{count}})", detailInfo: "Details",
       styleExtractionFailed: "Style extraction failed ({{count}})", textRenderFailed: "Text render failed ({{count}})",
       moreItems: "... {{count}} more", exportFailed: "Export Failed", preparing: "Preparing...",
-      settingsTip: "Adjust settings in \"Project Settings → Export Settings\" or enable \"Allow Partial Results\"",
+      settingsTip: "If the issue persists, please contact your platform administrator to review global export settings",
       codexReconnectTip: "If Codex login expired or the connection was interrupted, reconnect your OpenAI account in Settings and try again.",
       monitoringInterrupted: "Status checks interrupted",
       backendNotFailed: "This does not mean the backend export failed",
@@ -554,6 +555,8 @@ interface ExportedFile {
   size: number;
   modified_at: string;
   download_url: string;
+  expires_at?: string | null;
+  storage_provider?: string;
 }
 
 const FileTypeIcon: React.FC<{ type: string }> = ({ type }) => {
@@ -677,6 +680,9 @@ export const ExportTasksPanel: React.FC<ExportTasksPanelProps> = ({ projectId, p
       
       {isExpanded && (
         <div className="max-h-96 overflow-y-auto" data-testid="export-tasks-list">
+          <div className="px-3 pt-2.5 pb-1">
+            <RetentionNoticeBanner variant="inline" />
+          </div>
           {activeTasks.length > 0 && (
             <div className="p-2 border-b border-gray-100 dark:border-border-primary">
               {activeTasks.map(task => (
@@ -741,8 +747,13 @@ export const ExportTasksPanel: React.FC<ExportTasksPanelProps> = ({ projectId, p
                     <div className="text-sm text-gray-700 dark:text-foreground-secondary truncate" title={file.filename}>
                       {file.filename}
                     </div>
-                    <div className="text-xs text-gray-400">
-                      {formatFileSize(file.size)} · {new Date(file.modified_at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs text-gray-400">
+                      <span>
+                        {formatFileSize(file.size)} · {new Date(file.modified_at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      {file.expires_at && (
+                        <RetentionNoticeBanner variant="badge" expiresAt={file.expires_at} />
+                      )}
                     </div>
                   </div>
                   <Button

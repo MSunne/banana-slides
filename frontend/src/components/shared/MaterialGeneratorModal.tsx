@@ -29,7 +29,7 @@ import {
   type MaterialProcessOperation,
   type MaterialSelectionRect,
 } from '@/api/endpoints';
-import { getImageUrl } from '@/api/client';
+import { getImageUrl, isQuotaExceededError } from '@/api/client';
 
 const materialGeneratorI18n = {
   zh: {
@@ -432,6 +432,7 @@ export const MaterialGeneratorModal: React.FC<MaterialGeneratorModalProps> = ({
         show({ message: t('material.messages.noTaskId'), type: 'error' });
       }
     } catch (error: any) {
+      if (isQuotaExceededError(error)) return;
       show({
         message: error?.response?.data?.error?.message || error.message || t('material.messages.generateFailed'),
         type: 'error',

@@ -334,3 +334,197 @@ def test_teacher_cannot_access_or_mutate_any_global_settings_endpoints(platform_
     el_resp = teacher.get("/api/auth/elevenlabs-voices")
     assert el_resp.status_code == 400
     assert el_resp.get_json()["error"]["code"] == "ELEVENLABS_DISABLED"
+
+
+def test_default_daily_ppt_limit_is_3_and_includes_contact_prompt(platform_app):
+    admin = platform_app.test_client()
+    teacher = platform_app.test_client()
+
+    _login_admin(admin)
+
+    # Fresh platform defaults to 3 PPTs per teacher per day
+    ps_data = admin.get("/api/admin/platform-settings").get_json()["data"]
+    assert ps_data["default_daily_project_limit"] == 3
+
+    # Register approved teacher
+    reg = _register_teacher(teacher, "13500135001", "赵老师", "育才中学")
+    assert reg.status_code == 201
+    quota_before = reg.get_json()["data"]["quota"]
+    assert quota_before["daily_project_limit"] == 3
+    assert quota_before["today_projects"] == 0
+
+    # Teacher creates 3 PPTs successfully
+    for idx in range(3):
+        resp = teacher.post("/api/projects", json={"creation_type": "blank"})
+        assert resp.status_code == 201, f"Project #{idx + 1} failed: {resp.get_json()}"
+
+    # 4th PPT is blocked with 429 QUOTA_EXCEEDED and asks teacher to contact us
+    blocked = teacher.post("/api/projects", json={"creation_type": "blank"})
+    assert blocked.status_code == 429
+    err = blocked.get_json()["error"]
+    assert err["code"] == "QUOTA_EXCEEDED"
+    assert "超出每日限额" in err["message"]
+    assert "3 份" in err["message"]
+    assert "请与我们联系" in err["message"]
+    assert err["action_type"] == "project_create"
+    assert err["quota"]["today_projects"] == 3
+    assert err["quota"]["daily_project_limit"] == 3
+
+    # Once admin configures contact_info, 429 prompt & structured payload include it
+    upd = admin.put(
+        "/api/admin/platform-settings",
+        json={"contact_info": "微信：lxx_support"},
+    )
+    assert upd.status_code == 200
+
+    blocked_with_contact = teacher.post("/api/projects", json={"creation_type": "blank"})
+    assert blocked_with_contact.status_code == 429
+    err2 = blocked_with_contact.get_json()["error"]
+    assert "请与我们联系" in err2["message"]
+    assert "微信：lxx_support" in err2["message"]
+    assert err2["contact_info"] == "微信：lxx_support"
+
+    # PPT renovation endpoint enforces the same 3-per-day quota
+    renovation_blocked = teacher.post(
+        "/api/projects/renovation",
+        data={"file": (io.BytesIO(b"%PDF-1.4\n"), "lesson.pdf")},
+        content_type="multipart/form-data",
+    )
+    assert renovation_blocked.status_code == 429
+    assert renovation_blocked.get_json()["error"]["code"] == "QUOTA_EXCEEDED"
+    assert "请与我们联系" in renovation_blocked.get_json()["error"]["message"]
+
+
+def test_export_settings_are_admin_only_and_apply_to_all_teachers(platform_app, monkeypatch):
+    import json
+    from models import ExportRun, Page
+
+    admin = platform_app.test_client()
+    t1 = platform_app.test_client()
+    t2 = platform_app.test_client()
+
+    _login_admin(admin)
+    assert _register_teacher(t1, "13400134001", "王老师", "实验一中").status_code == 201
+    assert _register_teacher(t2, "13400134002", "李老师", "实验二中").status_code == 201
+
+    # Default global export settings
+    defaults = admin.get("/api/admin/platform-settings").get_json()["data"]
+    assert defaults["export_extractor_method"] == "hybrid"
+    assert defaults["export_inpaint_method"] == "hybrid"
+    assert defaults["enable_icon_subject_extraction"] is True
+    assert defaults["export_allow_partial"] is False
+
+    # Each teacher creates a project with a generated slide image
+    p1_id = t1.post("/api/projects", json={"creation_type": "blank"}).get_json()["data"]["project_id"]
+    p2_id = t2.post("/api/projects", json={"creation_type": "blank"}).get_json()["data"]["project_id"]
+    with platform_app.app_context():
+        for pid in (p1_id, p2_id):
+            folder = Path(platform_app.config["UPLOAD_FOLDER"]) / pid / "pages"
+            folder.mkdir(parents=True, exist_ok=True)
+            img_path = folder / "0.png"
+            Image.new("RGB", (320, 180), color=(240, 235, 225)).save(img_path)
+            db.session.add(
+                Page(
+                    project_id=pid,
+                    order_index=0,
+                    generated_image_path=f"{pid}/pages/0.png",
+                )
+            )
+            # Even if legacy project columns contain divergent values, global admin settings must win
+            proj = db.session.get(Project, pid)
+            proj.export_extractor_method = "hybrid"
+            proj.export_inpaint_method = "generative"
+            proj.enable_icon_subject_extraction = True
+            proj.export_allow_partial = False
+        db.session.commit()
+
+    # Teachers cannot access or mutate global platform-settings or send export settings via PUT /api/projects/<id>
+    assert t1.get("/api/admin/platform-settings").status_code == 401
+    assert t1.put("/api/admin/platform-settings", json={"export_inpaint_method": "baidu"}).status_code == 401
+    for field, val in (
+        ("export_extractor_method", "mineru"),
+        ("export_inpaint_method", "baidu"),
+        ("enable_icon_subject_extraction", False),
+        ("export_allow_partial", True),
+    ):
+        resp = t1.put(f"/api/projects/{p1_id}", json={field: val})
+        assert resp.status_code == 403, f"Teacher updating {field} expected 403, got {resp.status_code}"
+        assert resp.get_json()["error"]["code"] == "ADMIN_FORBIDDEN"
+
+    # Teachers CAN still update normal project-level settings
+    ok_proj_upd = t1.put(
+        f"/api/projects/{p1_id}",
+        json={"extra_requirements": "字号放大适配教室投影", "template_style": "简约板书风"},
+    )
+    assert ok_proj_upd.status_code == 200
+
+    # Admin validation rejects invalid export setting values
+    assert admin.put("/api/admin/platform-settings", json={"export_extractor_method": "invalid"}).status_code == 400
+    assert admin.put("/api/admin/platform-settings", json={"export_inpaint_method": "invalid"}).status_code == 400
+
+    # Admin updates global export settings in SQL
+    upd = admin.put(
+        "/api/admin/platform-settings",
+        json={
+            "export_extractor_method": "mineru",
+            "export_inpaint_method": "baidu",
+            "enable_icon_subject_extraction": False,
+            "export_allow_partial": True,
+        },
+    )
+    assert upd.status_code == 200
+    upd_data = upd.get_json()["data"]
+    assert upd_data["export_extractor_method"] == "mineru"
+    assert upd_data["export_inpaint_method"] == "baidu"
+    assert upd_data["enable_icon_subject_extraction"] is False
+    assert upd_data["export_allow_partial"] is True
+
+    # Both teachers immediately see and use admin's global export settings when exporting
+    dispatched = []
+    monkeypatch.setattr(
+        "services.task_manager.task_manager.submit_task",
+        lambda task_id, *_args, **_kwargs: dispatched.append(task_id),
+    )
+
+    for teacher_client, pid in ((t1, p1_id), (t2, p2_id)):
+        proj_data = teacher_client.get(f"/api/projects/{pid}").get_json()["data"]
+        assert proj_data["export_extractor_method"] == "mineru"
+        assert proj_data["export_inpaint_method"] == "baidu"
+        assert proj_data["enable_icon_subject_extraction"] is False
+        assert proj_data["export_allow_partial"] is True
+
+        full_resp = teacher_client.post(
+            f"/api/projects/{pid}/export/editable-pptx",
+            json={"export_mode": "full"},
+        )
+        assert full_resp.status_code == 200, full_resp.get_json()
+        full_task_id = full_resp.get_json()["data"]["task_id"]
+
+        simple_resp = teacher_client.post(
+            f"/api/projects/{pid}/export/editable-pptx",
+            json={"export_mode": "simple"},
+        )
+        assert simple_resp.status_code == 200, simple_resp.get_json()
+        simple_task_id = simple_resp.get_json()["data"]["task_id"]
+
+        with platform_app.app_context():
+            full_opts = json.loads(db.session.get(ExportRun, full_task_id).request_json)["options"]
+            assert full_opts["export_extractor_method"] == "mineru"
+            assert full_opts["export_inpaint_method"] == "baidu"
+            assert full_opts["enable_icon_subject_extraction"] is False
+            assert full_opts["allow_partial"] is True
+
+            simple_opts = json.loads(db.session.get(ExportRun, simple_task_id).request_json)["options"]
+            assert simple_opts["export_extractor_method"] == "mineru"
+            assert simple_opts["export_inpaint_method"] == "generative"
+            assert simple_opts["enable_icon_subject_extraction"] is False
+            assert simple_opts["allow_partial"] is True
+
+    # Audit log captured the export settings update
+    logs = admin.get("/api/admin/audit-logs").get_json()["data"]["logs"]
+    export_audit = [
+        l for l in logs
+        if l["action"] == "update_platform_settings"
+        and "export_extractor_method" in (l.get("detail") or {}).get("fields", [])
+    ]
+    assert len(export_audit) >= 1

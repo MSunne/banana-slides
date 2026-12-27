@@ -325,7 +325,7 @@ import {
   Presentation,
   AlertTriangle,
 } from 'lucide-react';
-import { Button, Loading, Modal, Textarea, useToast, useConfirm, MaterialSelector, ProjectSettingsModal, ExportTasksPanel, TextStyleSelector, BrandMark } from '@/components/shared';
+import { Button, Loading, Modal, Textarea, useToast, useConfirm, MaterialSelector, ProjectSettingsModal, ExportTasksPanel, TextStyleSelector, BrandMark, RetentionNoticeBanner } from '@/components/shared';
 import { SwitchToSingleModeDialog } from '@/components/template/SwitchToSingleModeDialog';
 import { MaterialGeneratorModal } from '@/components/shared/MaterialGeneratorModal';
 import { TemplateSelector, getTemplateFile } from '@/components/shared/TemplateSelector';
@@ -338,10 +338,10 @@ import { SlidePlayer } from '@/components/preview/SlidePlayer';
 import { PagePropertiesDrawer, clampWidth, readStoredDrawerWidth } from '@/components/preview/PagePropertiesDrawer';
 import { useProjectStore } from '@/store/useProjectStore';
 import { useExportTasksStore, type ExportTaskType } from '@/store/useExportTasksStore';
-import { getImageUrl } from '@/api/client';
+import { getImageUrl, isQuotaExceededError } from '@/api/client';
 import { getPageImageVersions, setCurrentImageVersion, updateProject, uploadTemplate, exportPPTX as apiExportPPTX, exportPDF as apiExportPDF, exportImages as apiExportImages, exportEditablePPTX as apiExportEditablePPTX, exportVideo as apiExportVideo } from '@/api/endpoints';
 import { getTeacherElevenLabsVoices, getTeacherRuntimeConfig, updateTeacherPreferences } from '@/api/platform';
-import type { ImageVersion, DescriptionContent, ExportExtractorMethod, ExportInpaintMethod, Page, NarrationConfig } from '@/types';
+import type { ImageVersion, DescriptionContent, Page, NarrationConfig } from '@/types';
 import { normalizeErrorMessage } from '@/utils';
 
 const VIDEO_VOICE_OPTIONS = [
@@ -623,7 +623,6 @@ export const SlidePreview: React.FC = () => {
   const [isPreparingVideoExport, setIsPreparingVideoExport] = useState(false);
   const [showEditablePptxDialog, setShowEditablePptxDialog] = useState(false);
   const [editablePptxMode, setEditablePptxMode] = useState<'full' | 'simple'>('simple');
-  const [editablePptxDialogIconTransparent, setEditablePptxDialogIconTransparent] = useState(true);
   const [pptxTransitionsEnabled, setPptxTransitionsEnabled] = useState(false);
   const [pptxTransitionEffects, setPptxTransitionEffects] = useState<PptxTransitionEffect[]>(['fade']);
   const [videoEnableKenBurns, setVideoEnableKenBurns] = useState(false);
@@ -750,20 +749,6 @@ export const SlidePreview: React.FC = () => {
   // 素材选择器模态开关
   const [userTemplates, setUserTemplates] = useState<UserTemplate[]>([]);
   const [isMaterialSelectorOpen, setIsMaterialSelectorOpen] = useState(false);
-  // 导出设置
-  const [exportExtractorMethod, setExportExtractorMethod] = useState<ExportExtractorMethod>(
-    (currentProject?.export_extractor_method as ExportExtractorMethod) || 'hybrid'
-  );
-  const [exportInpaintMethod, setExportInpaintMethod] = useState<ExportInpaintMethod>(
-    (currentProject?.export_inpaint_method as ExportInpaintMethod) || 'hybrid'
-  );
-  const [exportAllowPartial, setExportAllowPartial] = useState<boolean>(
-    currentProject?.export_allow_partial || false
-  );
-  const [enableIconSubjectExtraction, setEnableIconSubjectExtraction] = useState<boolean>(
-    currentProject?.enable_icon_subject_extraction ?? true
-  );
-  const [isSavingExportSettings, setIsSavingExportSettings] = useState(false);
   // 画面比例
   const [aspectRatio, setAspectRatio] = useState<string>(
     currentProject?.image_aspect_ratio || '16:9'
@@ -936,11 +921,6 @@ export const SlidePreview: React.FC = () => {
         // 新项目，初始化额外要求和风格描述
         setExtraRequirements(currentProject.extra_requirements || '');
         setTemplateStyle(currentProject.template_style || '');
-        // 初始化导出设置
-        setExportExtractorMethod((currentProject.export_extractor_method as ExportExtractorMethod) || 'hybrid');
-        setExportInpaintMethod((currentProject.export_inpaint_method as ExportInpaintMethod) || 'hybrid');
-        setExportAllowPartial(currentProject.export_allow_partial || false);
-        setEnableIconSubjectExtraction(currentProject.enable_icon_subject_extraction ?? true);
         setAspectRatio(currentProject.image_aspect_ratio || '16:9');
         lastProjectId.current = currentProject.id || null;
         isEditingRequirements.current = false;
@@ -955,14 +935,10 @@ export const SlidePreview: React.FC = () => {
         }
         // 非文本输入的设置项，始终从服务器同步
         setAspectRatio(currentProject.image_aspect_ratio || '16:9');
-        setExportExtractorMethod((currentProject.export_extractor_method as ExportExtractorMethod) || 'hybrid');
-        setExportInpaintMethod((currentProject.export_inpaint_method as ExportInpaintMethod) || 'hybrid');
-        setExportAllowPartial(currentProject.export_allow_partial || false);
-        setEnableIconSubjectExtraction(currentProject.enable_icon_subject_extraction ?? true);
       }
       // 如果用户正在编辑，则不更新本地状态
     }
-  }, [currentProject?.id, currentProject?.extra_requirements, currentProject?.template_style, currentProject?.image_aspect_ratio, currentProject?.export_extractor_method, currentProject?.export_inpaint_method, currentProject?.export_allow_partial, currentProject?.enable_icon_subject_extraction]);
+  }, [currentProject?.id, currentProject?.extra_requirements, currentProject?.template_style, currentProject?.image_aspect_ratio]);
 
   // 加载当前页面的历史版本
   useEffect(() => {
@@ -1063,6 +1039,7 @@ export const SlidePreview: React.FC = () => {
         } catch (error: any) {
           console.error('批量生成错误:', error);
           console.error('错误响应:', error?.response?.data);
+          if (isQuotaExceededError(error)) return;
 
           // 提取后端返回的更具体错误信息
           let errorMessage = t('preview.generationFailed');
@@ -1129,6 +1106,7 @@ export const SlidePreview: React.FC = () => {
         await generatePageImage(page.id!, true);
         show({ message: t('slidePreview.generationStarted'), type: 'success' });
       } catch (error: any) {
+        if (isQuotaExceededError(error)) return;
         // 提取后端返回的更具体错误信息
         let errorMessage = '生成失败';
         const respData = error?.response?.data;
@@ -1982,30 +1960,6 @@ export const SlidePreview: React.FC = () => {
     await syncProject(projectId);
   }, [projectId, switchTemplateModeWithUpload, syncProject]);
 
-  const handleSaveExportSettings = useCallback(async () => {
-    if (!currentProject || !projectId) return;
-
-    setIsSavingExportSettings(true);
-    try {
-      await updateProject(projectId, {
-        export_extractor_method: exportExtractorMethod,
-        export_inpaint_method: exportInpaintMethod,
-        export_allow_partial: exportAllowPartial,
-        enable_icon_subject_extraction: enableIconSubjectExtraction
-      });
-      // 更新本地项目状态
-      await syncProject(projectId);
-      show({ message: t('slidePreview.exportSettingsSaved'), type: 'success' });
-    } catch (error: any) {
-      show({
-        message: t('slidePreview.saveFailed', { error: error.message || t('slidePreview.unknownError') }),
-        type: 'error'
-      });
-    } finally {
-      setIsSavingExportSettings(false);
-    }
-  }, [currentProject, projectId, exportExtractorMethod, exportInpaintMethod, exportAllowPartial, enableIconSubjectExtraction, syncProject, show, t]);
-
   const handleSaveAspectRatio = useCallback(async () => {
     if (!currentProject || !projectId) return;
 
@@ -2356,7 +2310,6 @@ export const SlidePreview: React.FC = () => {
                 <button
                   onClick={() => {
                     setExportMenuOpen(false);
-                    setEditablePptxDialogIconTransparent(currentProject?.enable_icon_subject_extraction ?? true);
                     setShowEditablePptxDialog(true);
                   }}
                   disabled={!exportRangeHasAllImages}
@@ -2456,6 +2409,13 @@ export const SlidePreview: React.FC = () => {
                   {t('preview.pptxTransitionRequired')}
                 </div>
               )}
+
+              <RetentionNoticeBanner
+                variant="inline"
+                expiresAt={currentProject.expires_at}
+                createdAt={currentProject.created_at}
+                retentionDays={currentProject.retention_days}
+              />
             </div>
 
             <div className="flex justify-end gap-3 mt-6">
@@ -2724,6 +2684,12 @@ export const SlidePreview: React.FC = () => {
                     {t('preview.videoMissingImagesWarning', { count: exportMissingImageCount })}
                   </div>
                 )}
+                <RetentionNoticeBanner
+                  variant="inline"
+                  expiresAt={currentProject.expires_at}
+                  createdAt={currentProject.created_at}
+                  retentionDays={currentProject.retention_days}
+                />
               </div>
             </div>
             <div className="flex justify-end gap-3 mt-6">
@@ -2815,25 +2781,6 @@ export const SlidePreview: React.FC = () => {
                 </div>
               ))}
             </fieldset>
-            {editablePptxMode === 'full' && (
-              <label className="flex items-start gap-3 cursor-pointer p-3 rounded-lg hover:bg-gray-50 dark:hover:bg-background-hover">
-              <input
-                type="checkbox"
-                checked={editablePptxDialogIconTransparent}
-                onChange={(e) => setEditablePptxDialogIconTransparent(e.target.checked)}
-                className="w-4 h-4 mt-0.5 rounded border-gray-300 text-banana-500 focus:ring-banana-500"
-              />
-              <div className="flex-1">
-                <div className="text-sm font-medium">{t('preview.editablePptxIconTransparent')}</div>
-                <div className="text-xs text-gray-500 dark:text-foreground-tertiary mt-1">{t('preview.editablePptxIconTransparentDesc')}</div>
-                {editablePptxDialogIconTransparent && (
-                  <div className="text-xs text-amber-600 dark:text-amber-400 mt-2 leading-relaxed">
-                    {t('preview.editablePptxModelHint')}
-                  </div>
-                )}
-              </div>
-              </label>
-            )}
             {(() => {
               const totalPages = currentProject?.pages?.length ?? 0;
               const isPartial = isMultiSelectMode && selectedPageIds.size > 0;
@@ -2858,6 +2805,13 @@ export const SlidePreview: React.FC = () => {
                 </div>
               );
             })()}
+            <RetentionNoticeBanner
+              variant="inline"
+              expiresAt={currentProject.expires_at}
+              createdAt={currentProject.created_at}
+              retentionDays={currentProject.retention_days}
+              className="mt-3"
+            />
             <div className="flex justify-end gap-3 mt-6">
               <button
                 onClick={() => setShowEditablePptxDialog(false)}
@@ -2866,17 +2820,8 @@ export const SlidePreview: React.FC = () => {
                 {t('preview.editablePptxCancel')}
               </button>
               <button
-                onClick={async () => {
+                onClick={() => {
                   setShowEditablePptxDialog(false);
-                  if (editablePptxMode === 'full' && projectId && (currentProject?.enable_icon_subject_extraction ?? true) !== editablePptxDialogIconTransparent) {
-                    try {
-                      await updateProject(projectId, { enable_icon_subject_extraction: editablePptxDialogIconTransparent });
-                      await syncProject(projectId);
-                    } catch (error: any) {
-                      show({ message: t('slidePreview.saveFailed', { error: error?.message || t('slidePreview.unknownError') }), type: 'error' });
-                      return;
-                    }
-                  }
                   handleExport('editable-pptx', { editableMode: editablePptxMode });
                 }}
                 className="px-4 py-2 text-sm bg-banana-500 text-gray-900 rounded-lg hover:bg-banana-600 transition-colors"
@@ -2887,6 +2832,15 @@ export const SlidePreview: React.FC = () => {
           </div>
         </div>
       )}
+
+      <div className="px-3 md:px-6 py-1.5 bg-background-primary border-b border-border-primary/70 flex-shrink-0">
+        <RetentionNoticeBanner
+          variant="inline"
+          expiresAt={currentProject.expires_at}
+          createdAt={currentProject.created_at}
+          retentionDays={currentProject.retention_days}
+        />
+      </div>
 
       {/* 主内容区 */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-w-0 min-h-0">
@@ -3938,17 +3892,6 @@ export const SlidePreview: React.FC = () => {
             onSaveTemplateStyle={handleSaveTemplateStyle}
             isSavingRequirements={isSavingRequirements}
             isSavingTemplateStyle={isSavingTemplateStyle}
-            // 导出设置
-            exportExtractorMethod={exportExtractorMethod}
-            exportInpaintMethod={exportInpaintMethod}
-            exportAllowPartial={exportAllowPartial}
-            enableIconSubjectExtraction={enableIconSubjectExtraction}
-            onExportExtractorMethodChange={setExportExtractorMethod}
-            onExportInpaintMethodChange={setExportInpaintMethod}
-            onExportAllowPartialChange={setExportAllowPartial}
-            onEnableIconSubjectExtractionChange={setEnableIconSubjectExtraction}
-            onSaveExportSettings={handleSaveExportSettings}
-            isSavingExportSettings={isSavingExportSettings}
             // 画面比例
             aspectRatio={aspectRatio}
             onAspectRatioChange={setAspectRatio}

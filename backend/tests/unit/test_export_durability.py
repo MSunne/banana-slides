@@ -57,8 +57,10 @@ def test_concurrent_resume_has_one_successor_and_preserves_order_options(client,
     project, pages, dispatched = export_project
     task_id = create(client, project, page_ids=[page.id for page in pages]).json['data']['task_id']
     fail(task_id, RuntimeError('injected failure'))
+    from models import PlatformSettings
     pages[0].order_index, pages[1].order_index = 1, 0
     project.export_allow_partial = True
+    PlatformSettings.get_settings().export_allow_partial = True
     db.session.commit()
     project_id = project.id
     barrier = threading.Barrier(2)

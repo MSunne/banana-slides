@@ -19,42 +19,57 @@ user_style_template_bp = Blueprint('user_style_templates', __name__, url_prefix=
 @template_bp.route('/<project_id>/template', methods=['POST'])
 def upload_template(project_id):
     """
-    POST /api/projects/{project_id}/template - Upload template image
-    
-    Content-Type: multipart/form-data
-    Form: template_image=@file.png
+    POST /api/projects/{project_id}/template - Upload or register direct-uploaded template image
     """
     try:
+        from services.storage_service import get_storage_service, to_qiniu_ref
+
         project = Project.query.get(project_id)
-        
         if not project:
             return not_found('Project')
-        
+
+        storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            raw_key = (body.get('storage_key') or '').strip()
+            if not raw_key:
+                return bad_request("storage_key is required")
+            try:
+                validated_key = storage.validate_key_prefix(raw_key, f"projects/{project_id}/template")
+            except ValueError as exc:
+                return bad_request(str(exc))
+            if project.template_image_path and project.template_image_path.startswith('qiniu://'):
+                storage.delete_ref(project.template_image_path)
+            project.template_image_path = to_qiniu_ref(validated_key)
+            project.updated_at = datetime.utcnow()
+            db.session.commit()
+            return success_response({
+                'template_image_url': storage.resolve_url(project.template_image_path)
+            })
+
         # Check if file is in request
         if 'template_image' not in request.files:
             return bad_request("No file uploaded")
         
         file = request.files['template_image']
-        
         if file.filename == '':
             return bad_request("No file selected")
         
-        # Validate file extension
         if not allowed_file(file.filename, current_app.config['ALLOWED_EXTENSIONS']):
             return bad_request("Invalid file type. Allowed types: png, jpg, jpeg, gif, webp")
         
-        # Save template
         file_service = FileService(current_app.config['UPLOAD_FOLDER'])
         file_path = file_service.save_template_image(file, project_id)
         
-        # Update project
         project.template_image_path = file_path
         project.updated_at = datetime.utcnow()
-        
         db.session.commit()
         
         return success_response({
-            'template_image_url': f'/files/{project_id}/template/{file_path.split("/")[-1]}'
+            'template_image_url': storage.resolve_url(
+                file_path,
+                fallback_local_url=f'/files/{project_id}/template/{file_path.split("/")[-1]}',
+            )
         })
     
     except ValueError as e:
@@ -79,9 +94,14 @@ def delete_template(project_id):
         if not project.template_image_path:
             return bad_request("No template to delete")
         
-        # Delete template file
-        file_service = FileService(current_app.config['UPLOAD_FOLDER'])
-        file_service.delete_template(project_id)
+        # Delete template file (Qiniu or local)
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        if is_qiniu_ref(project.template_image_path):
+            get_storage_service(current_app.config['UPLOAD_FOLDER']).delete_ref(project.template_image_path)
+        else:
+            file_service = FileService(current_app.config['UPLOAD_FOLDER'])
+            file_service.delete_template(project_id)
         
         # Update project
         project.template_image_path = None
@@ -116,48 +136,57 @@ def get_system_templates():
 @user_template_bp.route('', methods=['POST'])
 def upload_user_template():
     """
-    POST /api/user-templates - Upload user template image
-
-    Content-Type: multipart/form-data
-    Form: template_image=@file.png
-    Optional: name=Template Name
+    POST /api/user-templates - Upload or register direct-uploaded user template image
     """
     try:
+        import uuid
+        from services.storage_service import get_storage_service, to_qiniu_ref
+
+        storage = get_storage_service(current_app.config['UPLOAD_FOLDER'])
+        teacher = get_current_teacher()
+
+        if request.is_json:
+            body = request.get_json(silent=True) or {}
+            raw_key = (body.get('storage_key') or '').strip()
+            if not raw_key:
+                return bad_request("storage_key is required")
+            try:
+                validated_key = storage.validate_key_prefix(raw_key, 'user-templates')
+            except ValueError as exc:
+                return bad_request(str(exc))
+            ref = to_qiniu_ref(validated_key)
+            template = UserTemplate(
+                id=str(uuid.uuid4()),
+                teacher_id=teacher.id if teacher else None,
+                name=(body.get('name') or '').strip() or None,
+                file_path=ref,
+                thumb_path=ref,
+                file_size=int(body.get('file_size') or 0) or None,
+            )
+            db.session.add(template)
+            db.session.commit()
+            return success_response(template.to_dict())
+
         # Check if file is in request
         if 'template_image' not in request.files:
             return bad_request("No file uploaded")
 
         file = request.files['template_image']
-
         if file.filename == '':
             return bad_request("No file selected")
-
-        # Validate file extension
         if not allowed_file(file.filename, current_app.config['ALLOWED_EXTENSIONS']):
             return bad_request("Invalid file type. Allowed types: png, jpg, jpeg, gif, webp")
 
-        # Get optional name
         name = request.form.get('name', None)
-
-        # Get file size before saving
-        file.seek(0, 2)  # Seek to end
+        file.seek(0, 2)
         file_size = file.tell()
-        file.seek(0)  # Reset to beginning
+        file.seek(0)
 
-        # Generate template ID first
-        import uuid
         template_id = str(uuid.uuid4())
-
-        # Save template file first (using the generated ID)
         file_service = FileService(current_app.config['UPLOAD_FOLDER'])
         file_path = file_service.save_user_template(file, template_id)
-
-        # Generate thumbnail for faster loading
         thumb_path = file_service.save_user_template_thumbnail(template_id, file_path)
 
-        teacher = get_current_teacher()
-
-        # Create template record with file_path already set
         template = UserTemplate(
             id=template_id,
             teacher_id=teacher.id if teacher else None,
@@ -223,9 +252,16 @@ def delete_user_template(template_id):
         if teacher and template.teacher_id != teacher.id:
             return not_found('UserTemplate')
         
-        # Delete template file
-        file_service = FileService(current_app.config['UPLOAD_FOLDER'])
-        file_service.delete_user_template(template_id)
+        # Delete template file (Qiniu or local)
+        from services.storage_service import get_storage_service, is_qiniu_ref
+
+        if is_qiniu_ref(template.file_path):
+            get_storage_service(current_app.config['UPLOAD_FOLDER']).delete_keys(
+                [template.file_path, template.thumb_path]
+            )
+        else:
+            file_service = FileService(current_app.config['UPLOAD_FOLDER'])
+            file_service.delete_user_template(template_id)
 
         # Delete template record
         db.session.delete(template)

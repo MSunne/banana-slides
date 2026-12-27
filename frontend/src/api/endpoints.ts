@@ -1,4 +1,5 @@
 import { apiClient, getBaseURL } from './client';
+import { tryDirectUpload } from './directUpload';
 import type { Project, Task, ApiResponse, CreateProjectRequest, Page, Material, TemplateAsset, RetainedTemplatePdf } from '@/types';
 import type { Settings } from '../types/index';
 
@@ -50,6 +51,18 @@ export const uploadTemplate = async (
   projectId: string,
   templateImage: File
 ): Promise<ApiResponse<{ template_image_url: string }>> => {
+  const direct = await tryDirectUpload(templateImage, {
+    purpose: 'project_template',
+    projectId,
+  });
+  if (direct) {
+    const response = await apiClient.post<ApiResponse<{ template_image_url: string }>>(
+      `/api/projects/${projectId}/template`,
+      { storage_key: direct.storage_key }
+    );
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('template_image', templateImage);
 
@@ -455,8 +468,28 @@ export const editPageImage = async (
     uploadedFiles?: File[];
   }
 ): Promise<ApiResponse> => {
-  // 如果有上传的文件，使用 multipart/form-data
   if (contextImages?.uploadedFiles && contextImages.uploadedFiles.length > 0) {
+    // 优先浏览器直传七牛云，避免文件流经过应用服务器
+    const directUploads = await Promise.all(
+      contextImages.uploadedFiles.map((file) =>
+        tryDirectUpload(file, { purpose: 'edit_context', projectId })
+      )
+    );
+    if (directUploads.every((item) => item !== null)) {
+      const response = await apiClient.post<ApiResponse>(
+        `/api/projects/${projectId}/pages/${pageId}/edit/image`,
+        {
+          edit_instruction: editPrompt,
+          context_images: {
+            use_template: contextImages.useTemplate || false,
+            desc_image_urls: contextImages.descImageUrls || [],
+            uploaded_keys: directUploads.map((item) => item!.storage_key),
+          },
+        }
+      );
+      return response.data;
+    }
+
     const formData = new FormData();
     formData.append('edit_instruction', editPrompt);
     formData.append('use_template', String(contextImages.useTemplate || false));
@@ -774,6 +807,8 @@ export const listExports = async (
   size: number;
   modified_at: string;
   download_url: string;
+  expires_at?: string | null;
+  storage_provider?: string;
 }> }>> => {
   const response = await apiClient.get(`/api/projects/${projectId}/exports`);
   return response.data;
@@ -863,6 +898,31 @@ export const generateMaterialImage = async (
   extraImages?: File[],
   aspectRatio?: string
 ): Promise<ApiResponse<{ task_id: string; status: string }>> => {
+  const targetPid = projectId && projectId !== 'none' ? projectId : undefined;
+  const refDirect = refImage ? await tryDirectUpload(refImage, { purpose: 'material', projectId: targetPid }) : null;
+  const extraDirects = extraImages && extraImages.length > 0
+    ? await Promise.all(extraImages.map((f) => tryDirectUpload(f, { purpose: 'material', projectId: targetPid })))
+    : [];
+
+  const allDirectOk =
+    (!refImage || refDirect !== null) &&
+    extraDirects.every((item) => item !== null);
+
+  if (allDirectOk) {
+    const response = await apiClient.post<ApiResponse<{ task_id: string; status: string }>>(
+      `/api/projects/${projectId}/materials/generate`,
+      {
+        prompt,
+        ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
+        ...(refDirect ? { ref_image_key: refDirect.storage_key } : {}),
+        ...(extraDirects.length > 0
+          ? { extra_image_keys: extraDirects.map((item) => item!.storage_key) }
+          : {}),
+      }
+    );
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('prompt', prompt);
   if (aspectRatio) {
@@ -915,6 +975,41 @@ export const processMaterialImage = async (
   projectId: string,
   options: ProcessMaterialOptions
 ): Promise<ApiResponse<{ task_id: string; status: string }>> => {
+  const targetPid = projectId && projectId !== 'none' ? projectId : undefined;
+  const sourceDirect = options.sourceImage
+    ? await tryDirectUpload(options.sourceImage, { purpose: 'material', projectId: targetPid })
+    : null;
+  const refDirect = options.refImage
+    ? await tryDirectUpload(options.refImage, { purpose: 'material', projectId: targetPid })
+    : null;
+  const extraDirects = options.extraImages && options.extraImages.length > 0
+    ? await Promise.all(options.extraImages.map((f) => tryDirectUpload(f, { purpose: 'material', projectId: targetPid })))
+    : [];
+
+  const allDirectOk =
+    (!options.sourceImage || sourceDirect !== null) &&
+    (!options.refImage || refDirect !== null) &&
+    extraDirects.every((item) => item !== null);
+
+  if (allDirectOk) {
+    const response = await apiClient.post<ApiResponse<{ task_id: string; status: string }>>(
+      `/api/projects/${projectId}/materials/process`,
+      {
+        operation: options.operation,
+        ...(options.prompt ? { prompt: options.prompt } : {}),
+        ...(options.aspectRatio ? { aspect_ratio: options.aspectRatio } : {}),
+        ...(options.applyMode ? { apply_mode: options.applyMode } : {}),
+        ...(options.selection ? { selection: options.selection } : {}),
+        ...(sourceDirect ? { source_image_key: sourceDirect.storage_key } : {}),
+        ...(refDirect ? { ref_image_key: refDirect.storage_key } : {}),
+        ...(extraDirects.length > 0
+          ? { extra_image_keys: extraDirects.map((item) => item!.storage_key) }
+          : {}),
+      }
+    );
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('operation', options.operation);
   if (options.prompt) {
@@ -988,9 +1083,6 @@ export const uploadMaterial = async (
   projectId?: string | null,
   generateCaption?: boolean
 ): Promise<ApiResponse<Material & { caption?: string }>> => {
-  const formData = new FormData();
-  formData.append('file', file);
-
   let url: string;
   if (!projectId || projectId === 'none') {
     // Use global upload endpoint for materials not bound to any project
@@ -999,6 +1091,23 @@ export const uploadMaterial = async (
     // Use project-specific upload endpoint
     url = `/api/projects/${projectId}/materials/upload`;
   }
+
+  const direct = await tryDirectUpload(file, {
+    purpose: 'material',
+    projectId: projectId && projectId !== 'none' ? projectId : undefined,
+  });
+  if (direct) {
+    const response = await apiClient.post<ApiResponse<Material & { caption?: string }>>(url, {
+      storage_key: direct.storage_key,
+      filename: direct.filename,
+      project_id: projectId && projectId !== 'none' ? projectId : null,
+      generate_caption: Boolean(generateCaption),
+    });
+    return response.data;
+  }
+
+  const formData = new FormData();
+  formData.append('file', file);
 
   if (generateCaption) {
     url += (url.includes('?') ? '&' : '?') + 'generate_caption=true';
@@ -1091,6 +1200,16 @@ export const uploadUserTemplate = async (
   templateImage: File,
   name?: string
 ): Promise<ApiResponse<UserTemplate>> => {
+  const direct = await tryDirectUpload(templateImage, { purpose: 'user_template' });
+  if (direct) {
+    const response = await apiClient.post<ApiResponse<UserTemplate>>('/api/user-templates', {
+      storage_key: direct.storage_key,
+      name,
+      file_size: direct.file_size,
+    });
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('template_image', templateImage);
   if (name) {
@@ -1179,6 +1298,23 @@ export const uploadReferenceFile = async (
   file: File,
   projectId?: string | null
 ): Promise<ApiResponse<{ file: ReferenceFile }>> => {
+  const direct = await tryDirectUpload(file, {
+    purpose: 'reference_file',
+    projectId: projectId && projectId !== 'none' ? projectId : undefined,
+  });
+  if (direct) {
+    const response = await apiClient.post<ApiResponse<{ file: ReferenceFile }>>(
+      '/api/reference-files/upload',
+      {
+        storage_key: direct.storage_key,
+        filename: direct.filename,
+        file_size: direct.file_size,
+        project_id: projectId && projectId !== 'none' ? projectId : null,
+      }
+    );
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('file', file);
   if (projectId && projectId !== 'none') {
@@ -1536,6 +1672,21 @@ export const createPptRenovationProject = async (
     language?: string;
   }
 ): Promise<ApiResponse<{ project_id: string; task_id: string; page_count: number }>> => {
+  const direct = await tryDirectUpload(file, { purpose: 'renovation_source' });
+  if (direct) {
+    const response = await apiClient.post<ApiResponse<{ project_id: string; task_id: string; page_count: number }>>(
+      '/api/projects/renovation',
+      {
+        storage_key: direct.storage_key,
+        filename: direct.filename,
+        keep_layout: Boolean(options?.keepLayout),
+        ...(options?.templateStyle ? { template_style: options.templateStyle } : {}),
+        ...(options?.language ? { language: options.language } : {}),
+      }
+    );
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('file', file);
   if (options?.keepLayout) {
@@ -1608,12 +1759,24 @@ export const uploadTemplateAsset = async (
   image: File,
   opts?: { userLabel?: string; bindToPageId?: string }
 ): Promise<ApiResponse<{ asset: TemplateAsset; analyze_task_id: string }>> => {
-  const formData = new FormData();
-  formData.append('image', image);
-  if (opts?.userLabel) formData.append('user_label', opts.userLabel);
   const query = opts?.bindToPageId
     ? `?bind_to_page=${encodeURIComponent(opts.bindToPageId)}`
     : '';
+  const direct = await tryDirectUpload(image, { purpose: 'template_asset', projectId });
+  if (direct) {
+    const response = await apiClient.post<
+      ApiResponse<{ asset: TemplateAsset; analyze_task_id: string }>
+    >(`/api/projects/${projectId}/template-assets${query}`, {
+      storage_key: direct.storage_key,
+      user_label: opts?.userLabel,
+      file_size: direct.file_size,
+    });
+    return response.data;
+  }
+
+  const formData = new FormData();
+  formData.append('image', image);
+  if (opts?.userLabel) formData.append('user_label', opts.userLabel);
   const response = await apiClient.post<
     ApiResponse<{ asset: TemplateAsset; analyze_task_id: string }>
   >(`/api/projects/${projectId}/template-assets${query}`, formData);
@@ -1627,6 +1790,15 @@ export const uploadTemplatePdf = async (
   projectId: string,
   pdf: File
 ): Promise<ApiResponse<{ task_id: string }>> => {
+  const direct = await tryDirectUpload(pdf, { purpose: 'template_pdf', projectId });
+  if (direct) {
+    const response = await apiClient.post<ApiResponse<{ task_id: string }>>(
+      `/api/projects/${projectId}/template-assets/upload-pdf`,
+      { storage_key: direct.storage_key }
+    );
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('pdf', pdf);
   const response = await apiClient.post<ApiResponse<{ task_id: string }>>(
@@ -1741,6 +1913,18 @@ export const switchTemplateModeSingleWithUpload = async (
   image: File,
   unifiedStyleText?: string
 ): Promise<ApiResponse<{ asset: TemplateAsset; project: Project; analyze_task_id: string }>> => {
+  const direct = await tryDirectUpload(image, { purpose: 'template_asset', projectId });
+  if (direct) {
+    const response = await apiClient.post<
+      ApiResponse<{ asset: TemplateAsset; project: Project; analyze_task_id: string }>
+    >(`/api/projects/${projectId}/template-mode/single-with-upload`, {
+      storage_key: direct.storage_key,
+      unified_style_text: unifiedStyleText,
+      file_size: direct.file_size,
+    });
+    return response.data;
+  }
+
   const formData = new FormData();
   formData.append('image', image);
   if (unifiedStyleText) formData.append('unified_style_text', unifiedStyleText);

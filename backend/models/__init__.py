@@ -27,6 +27,7 @@ from .settings import Settings
 from .user_style_template import UserStyleTemplate
 from .project_template_asset import ProjectTemplateAsset
 from .export_run import ExportRun
+from .export_artifact import ProjectExportArtifact
 from .platform_settings import PlatformSettings
 from .teacher import Teacher, TeacherUsageLog, InviteCode, SmsVerificationCode
 from .admin import AdminUser, AdminAuditLog
@@ -34,7 +35,7 @@ from .admin import AdminUser, AdminAuditLog
 __all__ = [
     'db', 'Project', 'Page', 'Task', 'UserTemplate', 'PageImageVersion',
     'Material', 'ReferenceFile', 'Settings', 'UserStyleTemplate',
-    'ProjectTemplateAsset', 'ExportRun',
+    'ProjectTemplateAsset', 'ExportRun', 'ProjectExportArtifact',
     'PlatformSettings', 'Teacher', 'TeacherUsageLog', 'InviteCode',
     'SmsVerificationCode', 'AdminUser', 'AdminAuditLog',
 ]

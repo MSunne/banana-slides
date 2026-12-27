@@ -1,5 +1,6 @@
 """Platform settings SQL model - hot-reloaded without server restarts."""
 import json
+import os
 import secrets
 from datetime import datetime, timezone
 from . import db
@@ -63,7 +64,7 @@ DEFAULT_PRIVACY_CONTENT = """# 个人信息与隐私保护政策
 
 1. **隔离与访问控制**：所有课件项目、参考文档、自定义模板及生成图片均与您的教师账号严格绑定，系统在接口层与文件访问层均执行归属核验。
 2. **凭证加密与会话安全**：您的密码经加盐哈希不可逆存储，登录会话采用 `HttpOnly` 安全 Cookie 机制，防止脚本窃取。
-3. **数据留存**：您的备课课件与资料将持续为您保存，您可随时在「我的课件」「素材库」中自行删除不需要的内容。
+3. **数据留存与自动清理**：为保障平台长期免费稳定运行并保护您的资料隐私，您的备课课件、参考文档、临时素材与导出文件在云端默认保存 **14 天（两周）**，到期后系统将自动永久清理，请务必在制作完成后及时下载到本地留存；您也可以随时手动删除不需要的内容。
 
 ## 三、信息共享与第三方服务
 
@@ -109,6 +110,9 @@ SMS_PROVIDER_DEFAULTS = {
     },
 }
 
+ALLOWED_EXPORT_EXTRACTOR_METHODS = ("hybrid", "mineru")
+ALLOWED_EXPORT_INPAINT_METHODS = ("hybrid", "generative", "baidu")
+
 
 class PlatformSettings(db.Model):
     """Single-row SQL table storing all dynamic platform, brand, auth, quota & SMS configs."""
@@ -144,9 +148,32 @@ class PlatformSettings(db.Model):
     require_invite_code = db.Column(db.Boolean, nullable=False, default=False)
 
     # Quota defaults (0 means unlimited)
-    default_daily_project_limit = db.Column(db.Integer, nullable=False, default=10)
+    default_daily_project_limit = db.Column(db.Integer, nullable=False, default=3)
     default_daily_image_limit = db.Column(db.Integer, nullable=False, default=80)
     default_total_project_limit = db.Column(db.Integer, nullable=False, default=0)
+
+    # Global export settings (admin-only, applied to all teachers & projects)
+    export_extractor_method = db.Column(db.String(50), nullable=False, default="hybrid")
+    export_inpaint_method = db.Column(db.String(50), nullable=False, default="hybrid")
+    enable_icon_subject_extraction = db.Column(db.Boolean, nullable=False, default=True)
+    export_allow_partial = db.Column(db.Boolean, nullable=False, default=False)
+
+    # Object storage configuration (Qiniu Cloud default, direct browser upload/CDN)
+    storage_provider = db.Column(db.String(20), nullable=False, default="qiniu")  # qiniu | local
+    qiniu_endpoint = db.Column(
+        db.String(255), nullable=False, default="https://s3.cn-south-1.qiniucs.com"
+    )
+    qiniu_upload_url = db.Column(db.String(255), nullable=True)  # Optional override; auto-inferred from endpoint
+    qiniu_public_domain = db.Column(
+        db.String(255), nullable=False, default="https://edoss.sunne.xyz"
+    )
+    qiniu_use_https = db.Column(db.Boolean, nullable=False, default=True)
+    qiniu_access_key = db.Column(db.String(255), nullable=True)
+    qiniu_secret_key = db.Column(db.String(255), nullable=True)
+    qiniu_bucket = db.Column(db.String(128), nullable=False, default="udk")
+    qiniu_prefix = db.Column(db.String(128), nullable=False, default="lxx-ppt")
+    qiniu_bucket_access = db.Column(db.String(20), nullable=False, default="public")  # public | private
+    file_retention_days = db.Column(db.Integer, nullable=False, default=14)
 
     # Alibaba Cloud SMS configuration
     sms_enabled = db.Column(db.Boolean, nullable=False, default=False)
@@ -191,6 +218,17 @@ class PlatformSettings(db.Model):
                 jwt_secret=secrets.token_hex(32),
                 terms_content=DEFAULT_TERMS_CONTENT,
                 privacy_content=DEFAULT_PRIVACY_CONTENT,
+                storage_provider=(os.getenv("STORAGE_PROVIDER") or "qiniu").strip().lower(),
+                qiniu_endpoint=(os.getenv("QINIU_ENDPOINT") or "https://s3.cn-south-1.qiniucs.com").strip(),
+                qiniu_upload_url=(os.getenv("QINIU_UPLOAD_URL") or "").strip() or None,
+                qiniu_public_domain=(os.getenv("QINIU_PUBLIC_DOMAIN") or "https://edoss.sunne.xyz").strip(),
+                qiniu_use_https=(os.getenv("QINIU_USE_HTTPS") or "true").strip().lower() not in ("0", "false", "no"),
+                qiniu_access_key=(os.getenv("QINIU_ACCESS_KEY") or "").strip() or None,
+                qiniu_secret_key=(os.getenv("QINIU_SECRET_KEY") or "").strip() or None,
+                qiniu_bucket=(os.getenv("QINIU_BUCKET") or "udk").strip(),
+                qiniu_prefix=(os.getenv("QINIU_PREFIX") or "lxx-ppt").strip().strip("/"),
+                qiniu_bucket_access=(os.getenv("QINIU_BUCKET_ACCESS") or "public").strip().lower(),
+                file_retention_days=max(1, int(os.getenv("FILE_RETENTION_DAYS") or 14)),
             )
             db.session.add(row)
             db.session.commit()
@@ -204,6 +242,12 @@ class PlatformSettings(db.Model):
                 dirty = True
             if not row.privacy_content:
                 row.privacy_content = DEFAULT_PRIVACY_CONTENT
+                dirty = True
+            if not row.qiniu_access_key and os.getenv("QINIU_ACCESS_KEY"):
+                row.qiniu_access_key = os.getenv("QINIU_ACCESS_KEY", "").strip() or None
+                dirty = True
+            if not row.qiniu_secret_key and os.getenv("QINIU_SECRET_KEY"):
+                row.qiniu_secret_key = os.getenv("QINIU_SECRET_KEY", "").strip() or None
                 dirty = True
             if dirty:
                 db.session.commit()
@@ -241,6 +285,38 @@ class PlatformSettings(db.Model):
             "daily_limit_per_phone": max(1, int(self.sms_daily_limit_per_phone or 10)),
         }
 
+    @classmethod
+    def get_export_config(cls) -> dict:
+        """Read-only lookup of global export settings without write/commit side effects."""
+        row = db.session.get(cls, 1)
+        if row is None:
+            return {
+                "export_extractor_method": "hybrid",
+                "export_inpaint_method": "hybrid",
+                "enable_icon_subject_extraction": True,
+                "export_allow_partial": False,
+            }
+        return row.resolved_export_config()
+
+    def resolved_export_config(self) -> dict:
+        """Return effective global export settings applied to all teachers and projects."""
+        extractor = (self.export_extractor_method or "").strip()
+        if extractor not in ALLOWED_EXPORT_EXTRACTOR_METHODS:
+            extractor = "hybrid"
+        inpaint = (self.export_inpaint_method or "").strip()
+        if inpaint not in ALLOWED_EXPORT_INPAINT_METHODS:
+            inpaint = "hybrid"
+        return {
+            "export_extractor_method": extractor,
+            "export_inpaint_method": inpaint,
+            "enable_icon_subject_extraction": (
+                True
+                if self.enable_icon_subject_extraction is None
+                else bool(self.enable_icon_subject_extraction)
+            ),
+            "export_allow_partial": bool(self.export_allow_partial),
+        }
+
     def effective_auth_mode(self) -> str:
         """Compute effective auth mode given sms_enabled status."""
         if not self.sms_enabled:
@@ -251,11 +327,17 @@ class PlatformSettings(db.Model):
 
     def to_public_dict(self) -> dict:
         """Non-sensitive bootstrap config exposed to unauthenticated visitors."""
+        from services.storage_service import get_storage_config, get_storage_service, is_qiniu_ref
+
+        sc = get_storage_config()
+        logo_url = self.brand_logo_url
+        if is_qiniu_ref(logo_url):
+            logo_url = get_storage_service(None).resolve_url(logo_url)
         return {
             "brand_name": self.brand_name,
             "brand_subtitle": self.brand_subtitle,
             "brand_tagline": self.brand_tagline,
-            "brand_logo_url": self.brand_logo_url,
+            "brand_logo_url": logo_url,
             "footer_copyright": self.footer_copyright,
             "icp_number": self.icp_number or "",
             "contact_info": self.contact_info or "",
@@ -265,17 +347,26 @@ class PlatformSettings(db.Model):
             "teacher_auto_approve": bool(self.teacher_auto_approve),
             "require_invite_code": bool(self.require_invite_code),
             "terms_version": self.terms_version or DEFAULT_TERMS_VERSION,
+            "file_retention_days": sc.retention_days,
+            "direct_upload_enabled": bool(sc.qiniu_ready),
         }
 
     def to_admin_dict(self) -> dict:
         """Full admin configuration with secrets masked."""
+        from services.storage_service import get_storage_service, infer_qiniu_upload_url, is_qiniu_ref
+
         provider = self.sms_provider if self.sms_provider in SMS_PROVIDER_DEFAULTS else "aliyun_dysmsapi"
         defaults = SMS_PROVIDER_DEFAULTS[provider]
+        export_cfg = self.resolved_export_config()
+        endpoint = self.qiniu_endpoint or "https://s3.cn-south-1.qiniucs.com"
+        logo_url = self.brand_logo_url
+        if is_qiniu_ref(logo_url):
+            logo_url = get_storage_service(None).resolve_url(logo_url)
         return {
             "brand_name": self.brand_name,
             "brand_subtitle": self.brand_subtitle,
             "brand_tagline": self.brand_tagline,
-            "brand_logo_url": self.brand_logo_url,
+            "brand_logo_url": logo_url,
             "footer_copyright": self.footer_copyright,
             "icp_number": self.icp_number or "",
             "contact_info": self.contact_info or "",
@@ -287,6 +378,23 @@ class PlatformSettings(db.Model):
             "default_daily_project_limit": self.default_daily_project_limit,
             "default_daily_image_limit": self.default_daily_image_limit,
             "default_total_project_limit": self.default_total_project_limit,
+            "export_extractor_method": export_cfg["export_extractor_method"],
+            "export_inpaint_method": export_cfg["export_inpaint_method"],
+            "enable_icon_subject_extraction": export_cfg["enable_icon_subject_extraction"],
+            "export_allow_partial": export_cfg["export_allow_partial"],
+            "storage_provider": self.storage_provider or "qiniu",
+            "qiniu_endpoint": endpoint,
+            "qiniu_upload_url": self.qiniu_upload_url or "",
+            "qiniu_effective_upload_url": infer_qiniu_upload_url(endpoint, self.qiniu_upload_url),
+            "qiniu_public_domain": self.qiniu_public_domain or "https://edoss.sunne.xyz",
+            "qiniu_use_https": True if self.qiniu_use_https is None else bool(self.qiniu_use_https),
+            "qiniu_access_key": self.qiniu_access_key or "",
+            "qiniu_secret_key_configured": bool(self.qiniu_secret_key),
+            "qiniu_secret_key_length": len(self.qiniu_secret_key or ""),
+            "qiniu_bucket": self.qiniu_bucket or "udk",
+            "qiniu_prefix": self.qiniu_prefix if self.qiniu_prefix is not None else "lxx-ppt",
+            "qiniu_bucket_access": self.qiniu_bucket_access or "public",
+            "file_retention_days": int(self.file_retention_days or 14),
             "sms_enabled": bool(self.sms_enabled),
             "sms_provider": provider,
             "sms_access_key_id": self.sms_access_key_id or "",
